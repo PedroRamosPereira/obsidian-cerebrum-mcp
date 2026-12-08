@@ -1,0 +1,5 @@
+node_modules
+vectors.ndjson
+.wrangler
+.dev.vars
+.env

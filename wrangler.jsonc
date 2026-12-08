@@ -1,0 +1,23 @@
+{
+	"name": "cerebrum-mcp",
+	"main": "src/index.ts",
+	"compatibility_date": "2026-12-01",
+	"compatibility_flags": [
+		"nodejs_compat"
+	],
+	"ai": {
+		"binding": "AI"
+	},
+	"vectorize": [
+		{
+			"binding": "VECTORIZE",
+			"index_name": "obsidian",
+			"remote": true
+		}
+	],
+	"vars": {
+		"GITHUB_REPO": "PedroRamosPereira/obsidian-cerebrum",
+		"GITHUB_REF": "main",
+		"GITHUB_API": "https://api.github.com"
+	}
+}

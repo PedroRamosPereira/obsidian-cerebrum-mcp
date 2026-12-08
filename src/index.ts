@@ -1,0 +1,171 @@
+import { McpServer } from "@modelcontextprotocol/server";
+import { createMcpHandler } from "agents/mcp/server";
+import { env } from "cloudflare:workers";
+import { z } from "zod";
+
+const MODEL = "@cf/google/embeddinggemma-2";
+const text = (t: string) => ({ content: [{ type: "text" as const, text: t }] });
+
+const gh = (path: string, accept: string, init: RequestInit = {}) =>
+  fetch(`${env.GITHUB_API}/repos/${env.GITHUB_REPO}/${path}`, {
+    ...init,
+    headers: { Authorization: `Bearer ${env.GH_TOKEN}`, Accept: accept, "User-Agent": "cerebrum-mcp" },
+  });
+
+const J = "application/vnd.github+json";
+const fail = (t: string) => ({ isError: true, ...text(t) });
+
+// escrita: só .md, nunca em pastas de ferramenta (o CLAUDE.md do vault proíbe editá-las)
+const BLOCKED = /^(\.obsidian|\.claude|\.claudian|\.agents|\.git|\.github)(\/|$)/;
+const okPath = (p: string) =>
+  p.endsWith(".md") && !p.startsWith("/") && !BLOCKED.test(p) && p.split("/").every((s) => s && s !== "..");
+const enc = (p: string) => p.split("/").map(encodeURIComponent).join("/"); // há nomes com espaço e acento
+const b64 = (s: string) => btoa(Array.from(new TextEncoder().encode(s), (b) => String.fromCharCode(b)).join(""));
+const unb64 = (s: string) => new TextDecoder().decode(Uint8Array.from(atob(s.replace(/\n/g, "")), (c) => c.charCodeAt(0)));
+
+async function current(path: string) {
+  const r = await gh(`contents/${enc(path)}?ref=${env.GITHUB_REF}`, J);
+  if (r.status === 404) return null;
+  if (!r.ok) throw new Error(`GitHub respondeu ${r.status} ao ler ${path}`);
+  const j = (await r.json()) as { content: string; sha: string };
+  return { body: unb64(j.content), sha: j.sha };
+}
+
+// commit direto na branch; o sha faz o GitHub recusar (409/422) se a nota mudou desde a leitura
+async function commit(path: string, content: string, sha: string | undefined, msg: string) {
+  const r = await gh(`contents/${enc(path)}`, J, {
+    method: "PUT",
+    body: JSON.stringify({ message: `mcp: ${msg}`, content: b64(content), branch: env.GITHUB_REF, ...(sha ? { sha } : {}) }),
+  });
+  if (!r.ok) return fail(`GitHub respondeu ${r.status} ao gravar ${path}: ${(await r.text()).slice(0, 200)}`);
+  const j = (await r.json()) as { commit: { html_url: string } };
+  return text(`Commit feito: ${j.commit.html_url}\nO índice de busca atualiza na próxima execução da Action.`);
+}
+
+function createServer() {
+  const server = new McpServer({ name: "cerebrum", version: "1.0.0" });
+
+  server.registerTool(
+    "search_notes",
+    {
+      description:
+        "Busca semântica no vault, em linguagem natural. Filtros opcionais: project (slug em projetos/), folder (projetos, estudos, notas) e tag (tipo da nota).",
+      inputSchema: {
+        query: z.string(),
+        project: z.string().optional(),
+        folder: z.string().optional(),
+        tag: z.string().optional(),
+        top_k: z.number().int().min(1).max(20).optional(),
+      },
+    },
+    async ({ query, project, folder, tag, top_k }) => {
+      const emb: any = await env.AI.run(MODEL as any, { input: [`task: search result | query: ${query}`] });
+      const filter = Object.fromEntries(
+        Object.entries({ project, folder, tag }).filter(([, v]) => v),
+      ) as Record<string, string>;
+      const res = await env.VECTORIZE.query(emb.data[0], {
+        topK: top_k ?? 8,
+        returnMetadata: "all",
+        ...(Object.keys(filter).length ? { filter } : {}),
+      });
+      return text(
+        res.matches
+          .map((m) => `[${m.score.toFixed(3)}] ${m.metadata?.path} > ${m.metadata?.title}\n${m.metadata?.text}`)
+          .join("\n\n---\n\n") || "Nenhum resultado.",
+      );
+    },
+  );
+
+  server.registerTool(
+    "get_note",
+    {
+      description: "Lê uma nota inteira, sempre atual, direto do GitHub. Exemplo de path: pasta/nota.md",
+      inputSchema: { path: z.string() },
+    },
+    async ({ path }) => {
+      const r = await gh(`contents/${enc(path)}?ref=${env.GITHUB_REF}`, "application/vnd.github.raw+json");
+      return r.ok ? text(await r.text()) : { isError: true, ...text(`GitHub respondeu ${r.status} para ${path}`) };
+    },
+  );
+
+  server.registerTool(
+    "list_notes",
+    {
+      description: "Lista os arquivos .md do vault, opcionalmente dentro de uma pasta.",
+      inputSchema: { folder: z.string().optional() },
+    },
+    async ({ folder }) => {
+      const r = await gh(`git/trees/${env.GITHUB_REF}?recursive=1`, "application/vnd.github+json");
+      if (!r.ok) return { isError: true, ...text(`GitHub respondeu ${r.status}`) };
+      const { tree } = (await r.json()) as { tree: { path: string; type: string }[] };
+      const prefix = folder ? folder.replace(/\/?$/, "/") : "";
+      return text(
+        tree.filter((t) => t.type === "blob" && t.path.endsWith(".md") && t.path.startsWith(prefix)).map((t) => t.path).join("\n"),
+      );
+    },
+  );
+
+  const msg = z.string().optional().describe("Mensagem do commit; opcional");
+
+  server.registerTool(
+    "create_note",
+    {
+      description:
+        "Cria uma nota nova (.md) com commit direto na main. Falha se o arquivo já existir; para alterar uma nota existente use edit_note ou append_note. Siga as convenções do vault: nome kebab-case, frontmatter com tags e created.",
+      inputSchema: { path: z.string(), content: z.string(), message: msg },
+    },
+    async ({ path, content, message }) => {
+      if (!okPath(path)) return fail(`Caminho não permitido: ${path}`);
+      if (await current(path)) return fail(`${path} já existe. Use edit_note ou append_note.`);
+      return commit(path, content, undefined, message ?? `cria ${path}`);
+    },
+  );
+
+  server.registerTool(
+    "edit_note",
+    {
+      description:
+        "Altera uma nota existente trocando um trecho exato (old_text) por outro (new_text), com commit direto na main. old_text precisa aparecer exatamente uma vez; inclua contexto suficiente. Não reescreve a nota inteira.",
+      inputSchema: { path: z.string(), old_text: z.string().min(1), new_text: z.string(), message: msg },
+    },
+    async ({ path, old_text, new_text, message }) => {
+      if (!okPath(path)) return fail(`Caminho não permitido: ${path}`);
+      const cur = await current(path);
+      if (!cur) return fail(`${path} não existe.`);
+      const n = cur.body.split(old_text).length - 1;
+      if (n !== 1) return fail(`old_text aparece ${n} vezes em ${path}; precisa aparecer exatamente 1.`);
+      return commit(path, cur.body.replace(old_text, () => new_text), cur.sha, message ?? `edita ${path}`);
+    },
+  );
+
+  server.registerTool(
+    "append_note",
+    {
+      description: "Acrescenta texto ao final de uma nota existente, com commit direto na main.",
+      inputSchema: { path: z.string(), text: z.string().min(1), message: msg },
+    },
+    async ({ path, text: add, message }) => {
+      if (!okPath(path)) return fail(`Caminho não permitido: ${path}`);
+      const cur = await current(path);
+      if (!cur) return fail(`${path} não existe.`);
+      return commit(path, cur.body.replace(/\n*$/, "\n") + add.replace(/^\n*/, "\n"), cur.sha, message ?? `acrescenta em ${path}`);
+    },
+  );
+
+  return server;
+}
+
+const mcp = createMcpHandler(createServer, { route: "/mcp" });
+
+const same = (a: string, b: string) => {
+  const x = new TextEncoder().encode(a), y = new TextEncoder().encode(b);
+  return x.byteLength === y.byteLength && crypto.subtle.timingSafeEqual(x, y);
+};
+
+export default {
+  fetch(request, e, ctx) {
+    if (!same(request.headers.get("Authorization") ?? "", `Bearer ${e.MCP_TOKEN}`))
+      return new Response("Unauthorized", { status: 401 });
+    return mcp(request, e, ctx);
+  },
+} satisfies ExportedHandler<Env>;

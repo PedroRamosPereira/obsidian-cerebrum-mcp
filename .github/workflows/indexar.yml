@@ -1,0 +1,23 @@
+name: indexar-vault
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "17 */2 * * *"
+jobs:
+  index:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: PedroRamosPereira/obsidian-cerebrum
+          token: ${{ secrets.VAULT_PAT }}
+          path: vault
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm ci
+      - run: node indexer/index.mjs vault
+        env:
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}

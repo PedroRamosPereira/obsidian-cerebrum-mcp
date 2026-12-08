@@ -63,7 +63,7 @@ function createServer() {
       const filter = Object.fromEntries(
         Object.entries({ project, folder, tag }).filter(([, v]) => v),
       ) as Record<string, string>;
-      const res = await env.VECTORIZE.query(emb.data[0], {
+      const res = await env.VECTORIZE.query(emb.data[0].embedding ?? emb.data[0], {
         topK: top_k ?? 8,
         returnMetadata: "all",
         ...(Object.keys(filter).length ? { filter } : {}),
@@ -164,7 +164,8 @@ const same = (a: string, b: string) => {
 
 export default {
   fetch(request, e, ctx) {
-    if (!same(request.headers.get("Authorization") ?? "", `Bearer ${e.MCP_TOKEN}`))
+    // sem MCP_TOKEN cadastrado, "Bearer undefined" passaria: recusa tudo
+    if (!e.MCP_TOKEN || !same(request.headers.get("Authorization") ?? "", `Bearer ${e.MCP_TOKEN}`))
       return new Response("Unauthorized", { status: 401 });
     return mcp(request, e, ctx);
   },

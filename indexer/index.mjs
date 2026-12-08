@@ -64,8 +64,10 @@ async function embed(texts) {
   });
   const j = await r.json();
   if (!j.success) throw new Error(JSON.stringify(j.errors));
-  const vecs = j.result.data; // ajuste ao formato que você anotou na fase 0
-  if (vecs?.length !== texts.length || vecs[0]?.length !== 768) throw new Error("formato de embedding inesperado");
+  // o modelo devolve { data: [{ object, index, embedding: [...] }] }, um item por entrada, na ordem
+  const vecs = j.result.data?.map((d) => d.embedding ?? d);
+  if (vecs?.length !== texts.length || vecs[0]?.length !== 768)
+    throw new Error("formato de embedding inesperado: " + JSON.stringify(j.result).slice(0, 300));
   return vecs;
 }
 

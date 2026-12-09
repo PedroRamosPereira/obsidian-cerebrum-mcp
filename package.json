@@ -4,7 +4,8 @@
   "type": "module",
   "scripts": {
     "deploy": "wrangler deploy",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "test": "node --test indexer/frontmatter.test.mjs"
   },
   "devDependencies": {
     "@cloudflare/workers-types": "^5.20261203.1",

@@ -3,6 +3,7 @@ import { readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join, relative, sep } from "node:path";
 import { createHash } from "node:crypto";
 import { execFileSync } from "node:child_process";
+import { parse } from "./frontmatter.mjs";
 
 const VAULT = process.argv[2];
 const INDEX = "obsidian";
@@ -18,13 +19,6 @@ function* walk(dir) {
     if (e.isDirectory()) yield* walk(p);
     else if (e.name.endsWith(".md")) yield p;
   }
-}
-
-// ponytail: só entende `tags: [a, b]` em uma linha, o formato do seu CLAUDE.md
-function parse(text) {
-  const m = text.match(/^---\n([\s\S]*?)\n---\n?/);
-  const tags = m?.[1].match(/^tags:\s*\[(.*?)\]/m)?.[1].split(",").map((s) => s.trim()).filter(Boolean) ?? [];
-  return { body: m ? text.slice(m[0].length) : text, tags };
 }
 
 function chunk(body) {

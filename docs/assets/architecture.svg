@@ -1,0 +1,151 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 650" width="1200" height="650" role="img" aria-label="obsidian-cerebrum-mcp Architecture Diagram">
+  <defs>
+    <linearGradient id="archBg" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#0b1120"/>
+      <stop offset="100%" stop-color="#111827"/>
+    </linearGradient>
+    <marker id="arrBlue" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#60a5fa"/>
+    </marker>
+    <marker id="arrPurple" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#c084fc"/>
+    </marker>
+    <marker id="arrOrange" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#fb923c"/>
+    </marker>
+    <marker id="arrGreen" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#34d399"/>
+    </marker>
+  </defs>
+
+  <!-- Canvas -->
+  <rect x="0" y="0" width="1200" height="650" rx="18" fill="url(#archBg)"/>
+  <rect x="1" y="1" width="1198" height="648" rx="17" fill="none" stroke="#ffffff" stroke-opacity="0.10" stroke-width="1.5"/>
+
+  <!-- Header -->
+  <text x="36" y="44" fill="#f8fafc" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="22" font-weight="800">System Architecture — Dual-Path Serverless Edge RAG</text>
+  <text x="36" y="66" fill="#94a3b8" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13.5">Live reads &amp; SHA-locked writes hit GitHub directly; semantic search queries Vectorize refreshed every 2h via GitHub Actions.</text>
+
+  <!-- ==================== LANE 1: REAL-TIME MCP PATH ==================== -->
+  <rect x="28" y="88" width="1144" height="278" rx="14" fill="#1e293b" fill-opacity="0.34" stroke="#60a5fa" stroke-opacity="0.28" stroke-width="1.2"/>
+  <rect x="44" y="102" width="230" height="24" rx="6" fill="#1d4ed8" fill-opacity="0.35" stroke="#60a5fa" stroke-opacity="0.45"/>
+  <text x="56" y="118" fill="#bfdbfe" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="11.5" font-weight="700">1. REAL-TIME MCP EDGE PATH</text>
+
+  <!-- Node 1: MCP Client -->
+  <rect x="48" y="156" width="186" height="114" rx="12" fill="#0f172a" stroke="#60a5fa" stroke-width="1.5"/>
+  <text x="141" y="182" text-anchor="middle" fill="#93c5fd" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="11" font-weight="700">MCP CLIENT</text>
+  <text x="141" y="206" text-anchor="middle" fill="#f8fafc" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="14" font-weight="700">Claude / Cursor /</text>
+  <text x="141" y="224" text-anchor="middle" fill="#f8fafc" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="14" font-weight="700">AI Agents</text>
+  <text x="141" y="252" text-anchor="middle" fill="#64748b" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="10.5">HTTPS POST /mcp</text>
+
+  <!-- Arrow Client -> Auth/Worker -->
+  <line x1="234" y1="213" x2="294" y2="213" stroke="#60a5fa" stroke-width="2" marker-end="url(#arrBlue)"/>
+  <text x="264" y="203" text-anchor="middle" fill="#93c5fd" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="10">Bearer</text>
+
+  <!-- Node 2: Cloudflare Worker -->
+  <rect x="302" y="138" width="320" height="206" rx="12" fill="#0f172a" stroke="#fb923c" stroke-width="1.6"/>
+  <rect x="316" y="150" width="292" height="32" rx="7" fill="#7c2d12" fill-opacity="0.45" stroke="#fb923c" stroke-opacity="0.4"/>
+  <text x="462" y="170" text-anchor="middle" fill="#fed7aa" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="12" font-weight="700">CLOUDFLARE WORKER · src/index.ts</text>
+
+  <!-- Security Guard sub-box -->
+  <rect x="316" y="192" width="292" height="34" rx="7" fill="#1e293b" stroke="#f59e0b" stroke-opacity="0.45"/>
+  <text x="462" y="213" text-anchor="middle" fill="#fde68a" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="11">Auth: fail-closed + timingSafeEqual</text>
+
+  <!-- Tools grid inside Worker -->
+  <rect x="316" y="236" width="140" height="94" rx="8" fill="#1e1b4b" fill-opacity="0.7" stroke="#c084fc" stroke-opacity="0.5"/>
+  <text x="386" y="254" text-anchor="middle" fill="#e9d5ff" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="10.5" font-weight="700">SEMANTIC READ</text>
+  <text x="386" y="276" text-anchor="middle" fill="#f8fafc" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="12" font-weight="600">search_notes</text>
+  <text x="386" y="296" text-anchor="middle" fill="#c4b5fd" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="10">project · folder</text>
+  <text x="386" y="312" text-anchor="middle" fill="#c4b5fd" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="10">tag · top_k (1-20)</text>
+
+  <rect x="468" y="236" width="140" height="94" rx="8" fill="#064e3b" fill-opacity="0.35" stroke="#34d399" stroke-opacity="0.5"/>
+  <text x="538" y="254" text-anchor="middle" fill="#a7f3d0" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="10.5" font-weight="700">LIVE GIT CRUD</text>
+  <text x="538" y="274" text-anchor="middle" fill="#f8fafc" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="11.2">get_note · list_notes</text>
+  <text x="538" y="294" text-anchor="middle" fill="#f8fafc" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="11.2">create_note</text>
+  <text x="538" y="314" text-anchor="middle" fill="#6ee7b7" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="11.2">edit_note · append</text>
+
+  <!-- Arrow Worker -> GitHub API (TOP) -->
+  <path d="M 622 186 L 700 186" stroke="#34d399" stroke-width="2" fill="none" marker-end="url(#arrGreen)"/>
+  <text x="661" y="176" text-anchor="middle" fill="#6ee7b7" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="10">REST + SHA</text>
+
+  <!-- Node 3: GitHub REST API (TOP) -->
+  <rect x="708" y="138" width="214" height="92" rx="12" fill="#0f172a" stroke="#34d399" stroke-width="1.5"/>
+  <text x="815" y="162" text-anchor="middle" fill="#a7f3d0" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="11" font-weight="700">GITHUB REST API</text>
+  <text x="815" y="185" text-anchor="middle" fill="#f8fafc" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="11.5">contents · git/trees</text>
+  <text x="815" y="208" text-anchor="middle" fill="#94a3b8" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="10">okPath guard · 409 lock</text>
+
+  <!-- Arrow GitHub API -> Vault Repo -->
+  <line x1="922" y1="184" x2="972" y2="184" stroke="#34d399" stroke-width="2" marker-end="url(#arrGreen)"/>
+
+  <!-- Arrow Worker -> Workers AI + Vectorize (BOTTOM) -->
+  <path d="M 622 292 L 700 292" stroke="#c084fc" stroke-width="2" fill="none" marker-end="url(#arrPurple)"/>
+  <text x="661" y="282" text-anchor="middle" fill="#d8b4fe" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="10">embed + query</text>
+
+  <!-- Node 4: Workers AI & Vectorize (BOTTOM) -->
+  <rect x="708" y="242" width="214" height="102" rx="12" fill="#0f172a" stroke="#c084fc" stroke-width="1.5"/>
+  <text x="815" y="264" text-anchor="middle" fill="#e9d5ff" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="11" font-weight="700">WORKERS AI + VECTORIZE</text>
+  <text x="815" y="286" text-anchor="middle" fill="#f8fafc" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="11.2">@cf/google/embeddinggemma-2</text>
+  <text x="815" y="307" text-anchor="middle" fill="#cbd5e1" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12">Index: obsidian (768-dim)</text>
+  <text x="815" y="327" text-anchor="middle" fill="#94a3b8" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="10">task: search result | query</text>
+
+  <!-- Node 5: Obsidian Vault Repo (spans right side) -->
+  <rect x="980" y="138" width="172" height="206" rx="12" fill="#0f172a" stroke="#38bdf8" stroke-width="1.6"/>
+  <text x="1066" y="166" text-anchor="middle" fill="#7dd3fc" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="11" font-weight="700">SOURCE OF TRUTH</text>
+  <text x="1066" y="192" text-anchor="middle" fill="#f8fafc" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="14" font-weight="700">obsidian-cerebrum</text>
+  <text x="1066" y="212" text-anchor="middle" fill="#94a3b8" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="11">Git Repo (main)</text>
+  <line x1="1000" y1="228" x2="1132" y2="228" stroke="#ffffff" stroke-opacity="0.1"/>
+  <text x="1002" y="250" fill="#cbd5e1" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="11">├─ projetos/</text>
+  <text x="1002" y="270" fill="#cbd5e1" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="11">├─ estudos/</text>
+  <text x="1002" y="290" fill="#cbd5e1" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="11">└─ notas/</text>
+  <text x="1066" y="324" text-anchor="middle" fill="#64748b" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="9.5">blocked: .obsidian, .git…</text>
+
+  <!-- ==================== LANE 2: ASYNC INDEXING PIPELINE ==================== -->
+  <rect x="28" y="390" width="1144" height="232" rx="14" fill="#1e293b" fill-opacity="0.34" stroke="#c084fc" stroke-opacity="0.28" stroke-width="1.2"/>
+  <rect x="44" y="404" width="334" height="24" rx="6" fill="#6b21a8" fill-opacity="0.4" stroke="#c084fc" stroke-opacity="0.45"/>
+  <text x="56" y="420" fill="#f3e8ff" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="11.5" font-weight="700">2. SCHEDULED INDEXING PIPELINE (EVERY 2H)</text>
+
+  <!-- Trigger Node -->
+  <rect x="48" y="454" width="212" height="138" rx="12" fill="#0f172a" stroke="#f472b6" stroke-width="1.5"/>
+  <text x="154" y="480" text-anchor="middle" fill="#fbcfe8" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="11" font-weight="700">GITHUB ACTIONS</text>
+  <text x="154" y="504" text-anchor="middle" fill="#f8fafc" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="12.5" font-weight="700">indexar-vault</text>
+  <text x="154" y="528" text-anchor="middle" fill="#cbd5e1" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="11">cron: 17 */2 * * *</text>
+  <text x="154" y="548" text-anchor="middle" fill="#94a3b8" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="10.5">+ workflow_dispatch</text>
+  <text x="154" y="574" text-anchor="middle" fill="#64748b" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="10">checks out vault repo</text>
+
+  <!-- Arrow Trigger -> Chunker -->
+  <line x1="260" y1="523" x2="314" y2="523" stroke="#c084fc" stroke-width="2" marker-end="url(#arrPurple)"/>
+
+  <!-- Node: Chunker -->
+  <rect x="322" y="454" width="256" height="138" rx="12" fill="#0f172a" stroke="#c084fc" stroke-width="1.5"/>
+  <text x="450" y="480" text-anchor="middle" fill="#e9d5ff" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="11" font-weight="700">INDEXER · indexer/index.mjs</text>
+  <text x="450" y="504" text-anchor="middle" fill="#f8fafc" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13.5" font-weight="700">Zero-dep Markdown Chunker</text>
+  <text x="450" y="528" text-anchor="middle" fill="#cbd5e1" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="10.8">H1-H3 split · code-fence safe</text>
+  <text x="450" y="548" text-anchor="middle" fill="#cbd5e1" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="10.8">40–400 est. tokens · frontmatter</text>
+  <text x="450" y="574" text-anchor="middle" fill="#a78bfa" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="10">SHA-1 deterministic chunk IDs</text>
+
+  <!-- Arrow Chunker -> Embeddings -->
+  <line x1="578" y1="523" x2="632" y2="523" stroke="#c084fc" stroke-width="2" marker-end="url(#arrPurple)"/>
+
+  <!-- Node: Batch Embeddings -->
+  <rect x="640" y="454" width="234" height="138" rx="12" fill="#0f172a" stroke="#fb923c" stroke-width="1.5"/>
+  <text x="757" y="480" text-anchor="middle" fill="#fed7aa" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="11" font-weight="700">CLOUDFLARE REST AI</text>
+  <text x="757" y="504" text-anchor="middle" fill="#f8fafc" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="11.5" font-weight="700">embeddinggemma-2</text>
+  <text x="757" y="528" text-anchor="middle" fill="#cbd5e1" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="10.8">Batch size: 16 chunks</text>
+  <text x="757" y="548" text-anchor="middle" fill="#cbd5e1" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="10.8">Shape check: 768 floats</text>
+  <text x="757" y="574" text-anchor="middle" fill="#fdba74" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="10">title: path &gt; h | text: …</text>
+
+  <!-- Arrow Embeddings -> Upsert & GC -->
+  <line x1="874" y1="523" x2="928" y2="523" stroke="#fb923c" stroke-width="2" marker-end="url(#arrOrange)"/>
+
+  <!-- Node: Upsert & Stale GC -->
+  <rect x="936" y="454" width="216" height="138" rx="12" fill="#0f172a" stroke="#34d399" stroke-width="1.5"/>
+  <text x="1044" y="480" text-anchor="middle" fill="#a7f3d0" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="11" font-weight="700">WRANGLER SYNC &amp; GC</text>
+  <text x="1044" y="504" text-anchor="middle" fill="#f8fafc" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="11.5" font-weight="700">vectors.ndjson upsert</text>
+  <text x="1044" y="528" text-anchor="middle" fill="#cbd5e1" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="10.8">Empty-clone abort guard</text>
+  <text x="1044" y="548" text-anchor="middle" fill="#cbd5e1" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="10.8">list-vectors pagination</text>
+  <text x="1044" y="574" text-anchor="middle" fill="#6ee7b7" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="10">delete stale IDs (100/batch)</text>
+
+  <!-- Clean vertical link showing Upsert feeds Vectorize directly above -->
+  <path d="M 1044 454 L 1044 420 L 815 420 L 815 352" stroke="#c084fc" stroke-opacity="0.75" stroke-width="1.8" stroke-dasharray="5 4" fill="none" marker-end="url(#arrPurple)"/>
+  <text x="930" y="412" text-anchor="middle" fill="#c4b5fd" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="10">upserts &amp; prunes Vectorize "obsidian"</text>
+</svg>

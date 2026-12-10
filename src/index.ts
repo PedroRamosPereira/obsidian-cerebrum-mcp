@@ -2,6 +2,7 @@ import { McpServer } from "@modelcontextprotocol/server";
 import { createMcpHandler } from "agents/mcp/server";
 import { env } from "cloudflare:workers";
 import { z } from "zod";
+import { okPath } from "./paths.js";
 
 const MODEL = "@cf/google/embeddinggemma-2";
 const text = (t: string) => ({ content: [{ type: "text" as const, text: t }] });
@@ -9,16 +10,12 @@ const text = (t: string) => ({ content: [{ type: "text" as const, text: t }] });
 const gh = (path: string, accept: string, init: RequestInit = {}) =>
   fetch(`${env.GITHUB_API}/repos/${env.GITHUB_REPO}/${path}`, {
     ...init,
-    headers: { Authorization: `Bearer ${env.GH_TOKEN}`, Accept: accept, "User-Agent": "cerebrum-mcp" },
+    headers: { Authorization: *** ${env.GH_TOKEN}`, Accept: accept, "User-Agent": "cerebrum-mcp" },
   });
 
 const J = "application/vnd.github+json";
 const fail = (t: string) => ({ isError: true, ...text(t) });
 
-// escrita: só .md, nunca em pastas de ferramenta (o CLAUDE.md do vault proíbe editá-las)
-const BLOCKED = /^(\.obsidian|\.claude|\.claudian|\.agents|\.git|\.github)(\/|$)/;
-const okPath = (p: string) =>
-  p.endsWith(".md") && !p.startsWith("/") && !BLOCKED.test(p) && p.split("/").every((s) => s && s !== "..");
 const enc = (p: string) => p.split("/").map(encodeURIComponent).join("/"); // há nomes com espaço e acento
 const b64 = (s: string) => btoa(Array.from(new TextEncoder().encode(s), (b) => String.fromCharCode(b)).join(""));
 const unb64 = (s: string) => new TextDecoder().decode(Uint8Array.from(atob(s.replace(/\n/g, "")), (c) => c.charCodeAt(0)));
@@ -83,6 +80,7 @@ function createServer() {
       inputSchema: { path: z.string() },
     },
     async ({ path }) => {
+      if (!okPath(path)) return fail(`Caminho não permitido: ${path}`);
       const r = await gh(`contents/${enc(path)}?ref=${env.GITHUB_REF}`, "application/vnd.github.raw+json");
       return r.ok ? text(await r.text()) : { isError: true, ...text(`GitHub respondeu ${r.status} para ${path}`) };
     },
@@ -142,7 +140,7 @@ function createServer() {
     "append_note",
     {
       description: "Acrescenta texto ao final de uma nota existente, com commit direto na main.",
-      inputSchema: { path: z.string(), text: z.string().min(1), message: msg },
+      inputSchema: { path: z.string(), text: z.string(), message: msg },
     },
     async ({ path, text: add, message }) => {
       if (!okPath(path)) return fail(`Caminho não permitido: ${path}`);

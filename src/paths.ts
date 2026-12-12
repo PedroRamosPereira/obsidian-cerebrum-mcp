@@ -2,5 +2,5 @@
 const BLOCKED = /^(\.obsidian|\.claude|\.claudian|\.agents|\.git|\.github)(\/|$)/;
 
 export function okPath(p: string): boolean {
-  return p.endsWith(".md") && !p.startsWith("/") && !BLOCKED.test(p) && p.split("/").every((s) => s && s !== "..");
+  return p.endsWith(".md") && !p.startsWith("/") && !BLOCKED.test(p) && p.split("/").every((s) => s && s !== "." && s !== "..");
 }

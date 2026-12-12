@@ -18,7 +18,7 @@ const fail = (t: string) => ({ isError: true, ...text(t) });
 // escrita: só .md, nunca em pastas de ferramenta (o CLAUDE.md do vault proíbe editá-las)
 const BLOCKED = /^(\.obsidian|\.claude|\.claudian|\.agents|\.git|\.github)(\/|$)/;
 const okPath = (p: string) =>
-  p.endsWith(".md") && !p.startsWith("/") && !BLOCKED.test(p) && p.split("/").every((s) => s && s !== "..");
+  p.endsWith(".md") && !p.startsWith("/") && !BLOCKED.test(p) && p.split("/").every((s) => s && s !== "." && s !== "..");
 const enc = (p: string) => p.split("/").map(encodeURIComponent).join("/"); // há nomes com espaço e acento
 const b64 = (s: string) => btoa(Array.from(new TextEncoder().encode(s), (b) => String.fromCharCode(b)).join(""));
 const unb64 = (s: string) => new TextDecoder().decode(Uint8Array.from(atob(s.replace(/\n/g, "")), (c) => c.charCodeAt(0)));

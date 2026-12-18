@@ -1,0 +1,31 @@
+// uso: node --test indexer/
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { parse } from "./frontmatter.mjs";
+
+test("tags em linha: tags: [a, b]", () => {
+  assert.deepEqual(parse("---\ntags: [projeto, choose-mcp]\n---\n# T\n").tags, ["projeto", "choose-mcp"]);
+});
+
+test("tags em lista de bloco (formato dos templates do Obsidian)", () => {
+  const md = "---\naliases:\n  - Choose MCP\ntags:\n  - projeto\n  - choose-mcp\ncreated: 08-12-2026\n---\n# T\n";
+  assert.deepEqual(parse(md).tags, ["projeto", "choose-mcp"]);
+});
+
+test("lista de bloco ignora itens de outros campos", () => {
+  const md = "---\ntags:\n  - nota-projeto\nprojeto:\n  - \"[[x]]\"\n---\n# T\n";
+  assert.deepEqual(parse(md).tags, ["nota-projeto"]);
+});
+
+test("tags com aspas e lista de bloco sem indentação", () => {
+  assert.deepEqual(parse('---\ntags:\n- "a"\n- \'b\'\n---\nx').tags, ["a", "b"]);
+});
+
+test("sem tags ou sem frontmatter devolve lista vazia e corpo intacto", () => {
+  assert.deepEqual(parse("---\nfoo: 1\n---\ncorpo").tags, []);
+  assert.deepEqual(parse("sem frontmatter"), { body: "sem frontmatter", tags: [] });
+});
+
+test("corpo sai sem o frontmatter", () => {
+  assert.equal(parse("---\ntags:\n  - a\n---\n# T\n").body, "# T\n");
+});

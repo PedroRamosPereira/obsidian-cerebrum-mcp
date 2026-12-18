@@ -24,7 +24,9 @@ async function current(path: string) {
   const r = await gh(`contents/${enc(path)}?ref=${env.GITHUB_REF}`, J);
   if (r.status === 404) return null;
   if (!r.ok) throw new Error(`GitHub respondeu ${r.status} ao ler ${path}`);
-  const j = (await r.json()) as { content: string; sha: string };
+  const j = (await r.json()) as { type?: string; encoding?: string; content?: string; sha?: string } | unknown[];
+  if (Array.isArray(j) || j.type !== "file" || j.encoding !== "base64" || typeof j.content !== "string" || !j.sha)
+    throw new Error(`Conteúdo não suportado ao ler ${path} (pasta ou arquivo > 1 MB).`);
   return { body: unb64(j.content), sha: j.sha };
 }
 

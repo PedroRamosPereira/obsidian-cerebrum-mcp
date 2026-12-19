@@ -62,9 +62,9 @@ obsidian-cerebrum-mcp/
 O repositório foi feito para um único vault pessoal e aceita algumas limitações:
 
 - O índice de busca tem consistência eventual. Notas criadas ou editadas aparecem na hora em `get_note` e `list_notes`, mas só entram em `search_notes` na próxima execução da Action (a cada duas horas) ou em um disparo manual.
-- O parser de frontmatter em `indexer/index.mjs` lê apenas `tags: [a, b]` em uma linha e grava só a primeira tag em `metadata.tag`. Listas YAML em bloco ainda não são lidas.
+- O parser de frontmatter (`indexer/frontmatter.mjs`) lê `tags: [a, b]` em uma linha e listas YAML em bloco (`tags:` seguido de `- a`), mas o indexador grava só a primeira tag em `metadata.tag`.
 - Todos os vetores são gravados em um único `vectors.ndjson`. Se o vault passar de cerca de 5.000 chunks, será preciso dividir o envio em vários arquivos.
-- As ferramentas de escrita fazem commit direto na `main`, usando o histórico do Git como registro e reversão. `okPath()` restringe escritas, enquanto `get_note` lê qualquer caminho acessível em `GITHUB_REF`.
+- As ferramentas de escrita fazem commit direto na `main`, usando o histórico do Git como registro e reversão. `okPath()` restringe `get_note` e as escritas a notas `.md` fora das pastas de configuração, enquanto `list_notes` não aplica esse filtro e lista todos os `.md` da árvore de `GITHUB_REF`.
 - `eval/perguntas.json` tem apenas uma pergunta de exemplo como base inicial e ainda não há um script automatizado para rodar avaliações.
 
 ## Configuração e comandos

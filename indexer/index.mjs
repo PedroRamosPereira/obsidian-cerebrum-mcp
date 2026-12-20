@@ -56,11 +56,12 @@ async function embed(texts) {
     headers: { Authorization: `Bearer ${TOKEN}`, "Content-Type": "application/json" },
     body: JSON.stringify({ input: texts }),
   });
+  if (!r.ok) throw new Error(`Workers AI respondeu ${r.status}: ${(await r.text()).slice(0, 300)}`);
   const j = await r.json();
   if (!j.success) throw new Error(JSON.stringify(j.errors));
   // o modelo devolve { data: [{ object, index, embedding: [...] }] }, um item por entrada, na ordem
-  const vecs = j.result.data?.map((d) => d.embedding ?? d);
-  if (vecs?.length !== texts.length || vecs[0]?.length !== 768)
+  const vecs = j.result?.data?.map((d) => d?.embedding ?? d);
+  if (!Array.isArray(vecs) || vecs.length !== texts.length || !vecs.every((v) => Array.isArray(v) && v.length === 768))
     throw new Error("formato de embedding inesperado: " + JSON.stringify(j.result).slice(0, 300));
   return vecs;
 }

@@ -98,7 +98,7 @@ function createServer() {
       const r = await gh(`git/trees/${env.GITHUB_REF}?recursive=1`, "application/vnd.github+json");
       if (!r.ok) return { isError: true, ...text(`GitHub respondeu ${r.status}`) };
       const { tree } = (await r.json()) as { tree: { path: string; type: string }[] };
-      const clean = folder?.replace(/^(\.?\/)+|\/+$/g, "");
+      const clean = folder?.split("/").filter((seg) => seg && seg !== ".").join("/");
       const prefix = clean ? `${clean}/` : "";
       return text(
         tree.filter((t) => t.type === "blob" && t.path.endsWith(".md") && t.path.startsWith(prefix)).map((t) => t.path).join("\n"),

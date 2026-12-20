@@ -149,7 +149,8 @@ function createServer() {
       if (!okPath(path)) return fail(`Caminho não permitido: ${path}`);
       const cur = await current(path);
       if (!cur) return fail(`${path} não existe.`);
-      return commit(path, cur.body.replace(/\n*$/, "\n") + add.replace(/^\n*/, "\n"), cur.sha, message ?? `acrescenta em ${path}`);
+      const next = cur.body ? cur.body.replace(/\n*$/, "\n") + add.replace(/^\n*/, "\n") : add;
+      return commit(path, next, cur.sha, message ?? `acrescenta em ${path}`);
     },
   );
 

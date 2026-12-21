@@ -68,7 +68,7 @@ async function embed(texts) {
 const chunks = [];
 for (const top of INCLUDE) {
   let files = [];
-  try { files = [...walk(join(VAULT, top))]; } catch { continue; } // pasta pode não existir
+  try { files = [...walk(join(VAULT, top))]; } catch (e) { if (e?.code === "ENOENT") continue; throw e; } // pasta pode não existir
   for (const file of files) {
     const path = relative(VAULT, file).split(sep).join("/");
     const { body, tags } = parse(readFileSync(file, "utf8").replace(/\r\n/g, "\n"));

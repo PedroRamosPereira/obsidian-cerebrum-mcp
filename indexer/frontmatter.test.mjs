@@ -29,3 +29,10 @@ test("sem tags ou sem frontmatter devolve lista vazia e corpo intacto", () => {
 test("corpo sai sem o frontmatter", () => {
   assert.equal(parse("---\ntags:\n  - a\n---\n# T\n").body, "# T\n");
 });
+
+test("fechamento --- ignora linhas que apenas começam com --- e espaços à direita", () => {
+  assert.deepEqual(parse("---\nnote: ok\n----\ntags: [projeto]\n---\n# T\n"), { body: "# T\n", tags: ["projeto"] });
+  assert.deepEqual(parse("---\nnote: ok\n---texto\ntags: [projeto]\n---\n# T\n"), { body: "# T\n", tags: ["projeto"] });
+  assert.deepEqual(parse("---\ntags: [projeto]\n---   \n# T\n"), { body: "# T\n", tags: ["projeto"] });
+  assert.deepEqual(parse("---\ntags: [a]\n---"), { body: "", tags: ["a"] });
+});

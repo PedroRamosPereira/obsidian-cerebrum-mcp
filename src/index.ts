@@ -97,7 +97,8 @@ function createServer() {
     async ({ folder }) => {
       const r = await gh(`git/trees/${env.GITHUB_REF}?recursive=1`, "application/vnd.github+json");
       if (!r.ok) return { isError: true, ...text(`GitHub respondeu ${r.status}`) };
-      const { tree } = (await r.json()) as { tree: { path: string; type: string }[] };
+      const { tree, truncated } = (await r.json()) as { tree: { path: string; type: string }[]; truncated?: boolean };
+      if (truncated) return fail("A árvore do repositório veio truncada pelo GitHub; não é possível garantir a listagem completa.");
       const clean = folder?.replace(/^(\.?\/)+|\/+$/g, "");
       const prefix = clean ? `${clean}/` : "";
       return text(

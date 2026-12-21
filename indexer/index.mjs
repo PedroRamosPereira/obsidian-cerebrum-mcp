@@ -1,11 +1,17 @@
-// uso: node indexer/index.mjs <pasta-do-vault>   (Node 20+, sem dependências)
+// uso: node indexer/index.mjs <pasta-do-vault> [--frontmatter-mode=off|real|placebo] [--placebo-seed=42]
 import { readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join, relative, sep } from "node:path";
 import { createHash } from "node:crypto";
 import { execFileSync } from "node:child_process";
-import { parse } from "./frontmatter.mjs";
+import { parseFrontmatter } from "./frontmatter.mjs";
+import { assignNoteContexts, buildEmbedText, chunkEmbedHash, parseFrontmatterMode } from "./embed-context.mjs";
 
-const VAULT = process.argv[2];
+const cliArgs = process.argv.slice(2);
+const VAULT = cliArgs.find((a) => !a.startsWith("--"));
+const cliMode = cliArgs.find((a) => a.startsWith("--frontmatter-mode="))?.slice("--frontmatter-mode=".length);
+const cliSeed = cliArgs.find((a) => a.startsWith("--placebo-seed="))?.slice("--placebo-seed=".length);
+const FRONTMATTER_MODE = parseFrontmatterMode(cliMode ?? process.env.EMBED_FRONTMATTER_MODE);
+const PLACEBO_SEED = cliSeed ?? process.env.EMBED_PLACEBO_SEED ?? "42";
 const INDEX = "obsidian";
 const MODEL = "@cf/google/embeddinggemma-2";
 const INCLUDE = ["projetos", "estudos", "notas"]; // linkedin/ fica fora até você decidir
@@ -65,34 +71,56 @@ async function embed(texts) {
   return vecs;
 }
 
-const chunks = [];
+const notes = [];
 for (const top of INCLUDE) {
   let files = [];
   try { files = [...walk(join(VAULT, top))]; } catch { continue; } // pasta pode não existir
   for (const file of files) {
     const path = relative(VAULT, file).split(sep).join("/");
-    const { body, tags } = parse(readFileSync(file, "utf8").replace(/\r\n/g, "\n"));
-    chunk(body).forEach((c, i) => chunks.push({ path, i, tags, ...c }));
+    const parsed = parseFrontmatter(readFileSync(file, "utf8").replace(/\r\n/g, "\n"));
+    notes.push({
+      path,
+      body: parsed.body,
+      tags: parsed.tags,
+      context: { aliases: parsed.aliases, projeto: parsed.projeto, tags: parsed.tags },
+    });
   }
+}
+
+const noteContexts = assignNoteContexts(notes, FRONTMATTER_MODE, PLACEBO_SEED);
+const chunks = [];
+for (const note of notes) {
+  const parts = note.path.split("/");
+  const fmCtx = noteContexts.get(note.path);
+  chunk(note.body).forEach((c, i) => {
+    const embedText = buildEmbedText({ path: note.path, title: c.title, text: c.text }, fmCtx, FRONTMATTER_MODE);
+    const metadata = {
+      path: note.path,
+      title: c.title,
+      folder: parts[0],
+      project: parts[0] === "projetos" && parts.length > 2 ? parts[1] : "-",
+      tag: note.tags[0] ?? "-",
+      text: c.text.slice(0, 6000),
+    };
+    chunks.push({
+      path: note.path,
+      i,
+      embedText,
+      hash: chunkEmbedHash(embedText, metadata),
+      metadata,
+    });
+  });
 }
 
 const rows = [];
 for (let i = 0; i < chunks.length; i += BATCH) {
   const batch = chunks.slice(i, i + BATCH);
-  const vecs = await embed(batch.map((c) => `title: ${c.path} > ${c.title || 'none'} | text: ${c.text}`));
+  const vecs = await embed(batch.map((c) => c.embedText));
   batch.forEach((c, k) => {
-    const parts = c.path.split("/");
     rows.push({
       id: createHash("sha1").update(`${c.path}#${c.i}`).digest("hex").slice(0, 32),
       values: vecs[k],
-      metadata: {
-        path: c.path,
-        title: c.title,
-        folder: parts[0],
-        project: parts[0] === "projetos" && parts.length > 2 ? parts[1] : "-",
-        tag: c.tags[0] ?? "-",
-        text: c.text.slice(0, 6000),
-      },
+      metadata: c.metadata,
     });
   });
 }
@@ -118,4 +146,4 @@ do {
 for (let i = 0; i < stale.length; i += 100)
   execFileSync("npx", ["wrangler", "vectorize", "delete-vectors", INDEX, "--ids", ...stale.slice(i, i + 100)], { stdio: "inherit" });
 
-console.log(`${rows.length} chunks gravados, ${stale.length} removidos`);
+console.log(`${rows.length} chunks gravados, ${stale.length} removidos (frontmatter: ${FRONTMATTER_MODE})`);

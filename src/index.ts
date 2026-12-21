@@ -3,6 +3,7 @@ import { createMcpHandler } from "agents/mcp/server";
 import { env } from "cloudflare:workers";
 import { z } from "zod";
 import { okPath } from "./paths.js";
+import { applyRerank, buildRerankContexts, isRerankEnabled, RERANK_MODEL, type RerankResponse } from "./rerank.js";
 
 const MODEL = "@cf/google/embeddinggemma-2";
 const text = (t: string) => ({ content: [{ type: "text" as const, text: t }] });
@@ -58,17 +59,34 @@ function createServer() {
       },
     },
     async ({ query, project, folder, tag, top_k }) => {
+      const limit = top_k ?? 8;
+      const useRerank = isRerankEnabled(env.ENABLE_RERANK);
       const emb: any = await env.AI.run(MODEL as any, { input: [`task: search result | query: ${query}`] });
       const filter = Object.fromEntries(
         Object.entries({ project, folder, tag }).filter(([, v]) => v),
       ) as Record<string, string>;
       const res = await env.VECTORIZE.query(emb.data[0].embedding ?? emb.data[0], {
-        topK: top_k ?? 8,
+        topK: useRerank ? Math.min(50, Math.max(20, limit)) : limit,
         returnMetadata: "all",
         ...(Object.keys(filter).length ? { filter } : {}),
       });
+
+      let matches = res.matches;
+      if (useRerank && matches.length > 1) {
+        try {
+          const reranked = (await env.AI.run(RERANK_MODEL as any, {
+            query,
+            contexts: buildRerankContexts(matches),
+            top_k: limit,
+          } as any)) as RerankResponse;
+          matches = applyRerank(matches, reranked, limit);
+        } catch {
+          matches = matches.slice(0, limit);
+        }
+      }
+
       return text(
-        res.matches
+        matches
           .map((m) => `[${m.score.toFixed(3)}] ${m.metadata?.path} > ${m.metadata?.title}\n${m.metadata?.text}`)
           .join("\n\n---\n\n") || "Nenhum resultado.",
       );

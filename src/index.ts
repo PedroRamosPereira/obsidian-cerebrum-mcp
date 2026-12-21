@@ -3,6 +3,7 @@ import { createMcpHandler } from "agents/mcp/server";
 import { env } from "cloudflare:workers";
 import { z } from "zod";
 import { okPath } from "./paths.js";
+import { buildDispatchRequest } from "./dispatch.js";
 
 const MODEL = "@cf/google/embeddinggemma-2";
 const text = (t: string) => ({ content: [{ type: "text" as const, text: t }] });
@@ -38,7 +39,24 @@ async function commit(path: string, content: string, sha: string | undefined, ms
   });
   if (!r.ok) return fail(`GitHub respondeu ${r.status} ao gravar ${path}: ${(await r.text()).slice(0, 200)}`);
   const j = (await r.json()) as { commit: { html_url: string } };
-  return text(`Commit feito: ${j.commit.html_url}\nO índice de busca atualiza na próxima execução da Action.`);
+  const req = buildDispatchRequest({
+    githubApi: env.GITHUB_API,
+    dispatchRepo: env.INDEX_DISPATCH_REPO,
+    token: env.INDEX_DISPATCH_TOKEN ?? env.GH_TOKEN,
+    path,
+  });
+  let indexNote = "O índice de busca atualiza na próxima execução da Action.";
+  if (req) {
+    try {
+      const dr = await fetch(req.url, req.init);
+      indexNote = dr.ok
+        ? "Reindexação disparada via repository_dispatch."
+        : `Aviso: falha ao disparar reindexação (HTTP ${dr.status}); o cron de 2h segue ativo.`;
+    } catch {
+      indexNote = "Aviso: erro de rede ao disparar reindexação; o cron de 2h segue ativo.";
+    }
+  }
+  return text(`Commit feito: ${j.commit.html_url}\n${indexNote}`);
 }
 
 function createServer() {

@@ -76,23 +76,35 @@ for (const top of INCLUDE) {
   }
 }
 
+// Vectorize limita metadados a 10 KiB (10.240 bytes) por vetor; evita corte em UTF-8 e escape JSON.
+function fitText(meta, text, maxBytes = 10240) {
+  const chars = Array.from(text).slice(0, 6000);
+  let lo = 0, hi = chars.length;
+  while (lo < hi) {
+    const mid = Math.ceil((lo + hi) / 2);
+    if (Buffer.byteLength(JSON.stringify({ ...meta, text: chars.slice(0, mid).join("") }), "utf8") <= maxBytes) lo = mid;
+    else hi = mid - 1;
+  }
+  return chars.slice(0, lo).join("");
+}
+
 const rows = [];
 for (let i = 0; i < chunks.length; i += BATCH) {
   const batch = chunks.slice(i, i + BATCH);
   const vecs = await embed(batch.map((c) => `title: ${c.path} > ${c.title || 'none'} | text: ${c.text}`));
   batch.forEach((c, k) => {
     const parts = c.path.split("/");
+    const meta = {
+      path: c.path,
+      title: c.title,
+      folder: parts[0],
+      project: parts[0] === "projetos" && parts.length > 2 ? parts[1] : "-",
+      tag: c.tags[0] ?? "-",
+    };
     rows.push({
       id: createHash("sha1").update(`${c.path}#${c.i}`).digest("hex").slice(0, 32),
       values: vecs[k],
-      metadata: {
-        path: c.path,
-        title: c.title,
-        folder: parts[0],
-        project: parts[0] === "projetos" && parts.length > 2 ? parts[1] : "-",
-        tag: c.tags[0] ?? "-",
-        text: c.text.slice(0, 6000),
-      },
+      metadata: { ...meta, text: fitText(meta, c.text) },
     });
   });
 }

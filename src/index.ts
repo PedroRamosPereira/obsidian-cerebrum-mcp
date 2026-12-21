@@ -3,6 +3,7 @@ import { createMcpHandler } from "agents/mcp/server";
 import { env } from "cloudflare:workers";
 import { z } from "zod";
 import { okPath } from "./paths.js";
+import { buildFtsQuery, fuseRrf, isHybridEnabled, type HybridCandidate } from "./hybrid.js";
 
 const MODEL = "@cf/google/embeddinggemma-2";
 const text = (t: string) => ({ content: [{ type: "text" as const, text: t }] });
@@ -58,17 +59,67 @@ function createServer() {
       },
     },
     async ({ query, project, folder, tag, top_k }) => {
+      const limit = top_k ?? 8;
+      const useHybrid = isHybridEnabled(env.ENABLE_HYBRID, Boolean(env.DB));
+      const candidateK = useHybrid ? Math.min(50, Math.max(20, limit)) : limit;
+
       const emb: any = await env.AI.run(MODEL as any, { input: [`task: search result | query: ${query}`] });
       const filter = Object.fromEntries(
         Object.entries({ project, folder, tag }).filter(([, v]) => v),
       ) as Record<string, string>;
-      const res = await env.VECTORIZE.query(emb.data[0].embedding ?? emb.data[0], {
-        topK: top_k ?? 8,
+
+      const vectorPromise = env.VECTORIZE.query(emb.data[0].embedding ?? emb.data[0], {
+        topK: candidateK,
         returnMetadata: "all",
         ...(Object.keys(filter).length ? { filter } : {}),
       });
+
+      const ftsQuery = useHybrid ? buildFtsQuery(query) : "";
+      const ftsPromise: Promise<HybridCandidate[]> =
+        useHybrid && env.DB && ftsQuery
+          ? (async () => {
+              const clauses = ["chunks_fts MATCH ?"];
+              const binds: unknown[] = [ftsQuery];
+              if (project) {
+                clauses.push("c.project = ?");
+                binds.push(project);
+              }
+              if (folder) {
+                clauses.push("c.folder = ?");
+                binds.push(folder);
+              }
+              if (tag) {
+                clauses.push("c.tag = ?");
+                binds.push(tag);
+              }
+              binds.push(candidateK);
+              const sql = `SELECT c.id, c.path, c.title, c.folder, c.project, c.tag, c.text FROM chunks_fts JOIN chunks c ON c.rowid = chunks_fts.rowid WHERE ${clauses.join(" AND ")} ORDER BY bm25(chunks_fts) LIMIT ?`;
+              const r = await env.DB!.prepare(sql)
+                .bind(...binds)
+                .all<{ id: string; path: string; title: string; folder: string; project: string; tag: string; text: string }>();
+              return (r.results ?? []).map((row) => ({
+                id: row.id,
+                score: 0,
+                metadata: {
+                  path: row.path,
+                  title: row.title,
+                  folder: row.folder,
+                  project: row.project,
+                  tag: row.tag,
+                  text: row.text,
+                },
+              }));
+            })().catch(() => [])
+          : Promise.resolve([]);
+
+      const [res, ftsMatches] = await Promise.all([vectorPromise, ftsPromise]);
+      const matches: HybridCandidate[] =
+        useHybrid && ftsMatches.length
+          ? fuseRrf(res.matches as HybridCandidate[], ftsMatches, { topK: limit })
+          : (res.matches.slice(0, limit) as HybridCandidate[]);
+
       return text(
-        res.matches
+        matches
           .map((m) => `[${m.score.toFixed(3)}] ${m.metadata?.path} > ${m.metadata?.title}\n${m.metadata?.text}`)
           .join("\n\n---\n\n") || "Nenhum resultado.",
       );

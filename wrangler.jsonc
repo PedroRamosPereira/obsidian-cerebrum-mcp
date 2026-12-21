@@ -18,6 +18,7 @@
 	"vars": {
 		"GITHUB_REPO": "PedroRamosPereira/obsidian-cerebrum",
 		"GITHUB_REF": "main",
-		"GITHUB_API": "https://api.github.com"
+		"GITHUB_API": "https://api.github.com",
+		"ENABLE_HYBRID": "false"
 	}
 }

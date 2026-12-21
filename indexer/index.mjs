@@ -4,13 +4,14 @@ import { join, relative, sep } from "node:path";
 import { createHash } from "node:crypto";
 import { execFileSync } from "node:child_process";
 import { parse } from "./frontmatter.mjs";
+import { buildFtsSql } from "./fts-export.mjs";
 
 const VAULT = process.argv[2];
 const INDEX = "obsidian";
 const MODEL = "@cf/google/embeddinggemma-2";
 const INCLUDE = ["projetos", "estudos", "notas"]; // linkedin/ fica fora até você decidir
 const MAX_TOK = 400, MIN_TOK = 40, BATCH = 16;
-const { CLOUDFLARE_ACCOUNT_ID: ACC, CLOUDFLARE_API_TOKEN: TOKEN } = process.env;
+const { CLOUDFLARE_ACCOUNT_ID: ACC, CLOUDFLARE_API_TOKEN: TOKEN, D1_DATABASE } = process.env;
 const tok = (s) => Math.max(1, Math.round(s.length / 3.5));
 
 function* walk(dir) {
@@ -103,6 +104,11 @@ if (!rows.length) throw new Error("nenhum chunk gerado, abortando");
 // ponytail: um arquivo só; divida em lotes de 5.000 se o vault passar disso
 writeFileSync("vectors.ndjson", rows.map((r) => JSON.stringify(r)).join("\n"));
 execFileSync("npx", ["wrangler", "vectorize", "upsert", INDEX, "--file=vectors.ndjson"], { stdio: "inherit" });
+
+if (D1_DATABASE) {
+  writeFileSync("chunks.sql", buildFtsSql(rows));
+  execFileSync("npx", ["wrangler", "d1", "execute", D1_DATABASE, "--remote", "--file=chunks.sql"], { stdio: "inherit" });
+}
 
 // remove vetores de notas apagadas ou de chunks que deixaram de existir
 const keep = new Set(rows.map((r) => r.id));

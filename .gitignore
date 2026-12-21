@@ -1,5 +1,6 @@
 node_modules
 vectors.ndjson
+.indexer-state.json
 .wrangler
 .dev.vars
 .env

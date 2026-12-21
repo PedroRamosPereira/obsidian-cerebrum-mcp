@@ -1,6 +1,11 @@
 name: indexar-vault
 on:
   workflow_dispatch:
+    inputs:
+      full_reindex:
+        description: "Ignorar cache de hashes e reindexar todos os chunks"
+        type: boolean
+        default: false
   schedule:
     - cron: "17 */2 * * *"
 jobs:
@@ -16,8 +21,16 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
+      - uses: actions/cache@v4
+        if: ${{ inputs.full_reindex != true }}
+        with:
+          path: .indexer-state.json
+          key: vectorize-state-${{ github.run_id }}
+          restore-keys: |
+            vectorize-state-
       - run: npm ci
-      - run: node indexer/index.mjs vault
+      - run: node indexer/index.mjs vault --state=.indexer-state.json
         env:
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          FORCE_REINDEX: ${{ inputs.full_reindex == true && 'true' || 'false' }}

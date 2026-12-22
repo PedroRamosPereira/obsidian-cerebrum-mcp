@@ -1,4 +1,8 @@
-const clean = (s) => s.trim().replace(/^(["'])(.*)\1$/, "$2");
+const clean = (s) => {
+  const t = s.trim();
+  const q = t.match(/^(["'])(.*?)\1(?:[ \t]+#.*)?$/);
+  return (q ? q[2] : t.replace(/(?:^|[ \t]+)#.*$/, "")).trim();
+};
 
 // Entende os dois formatos de tags do vault: `tags: [a, b]` (AGENTS.md) e a lista em bloco
 // (`tags:` seguido de `- a`), que é o que os templates do Obsidian geram.

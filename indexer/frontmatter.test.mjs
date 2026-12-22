@@ -29,3 +29,8 @@ test("sem tags ou sem frontmatter devolve lista vazia e corpo intacto", () => {
 test("corpo sai sem o frontmatter", () => {
   assert.equal(parse("---\ntags:\n  - a\n---\n# T\n").body, "# T\n");
 });
+
+test("ignora comentários YAML em itens de tags e preserva # em aspas ou colado", () => {
+  const md = "---\ntags:\n  - projeto # principal\n  - \"a # b\" # ok\n  - 'c' # \"nota\"\n  - foo#bar\n  - # vazio\n---\n# T\n";
+  assert.deepEqual(parse(md).tags, ["projeto", "a # b", "c", "foo#bar"]);
+});

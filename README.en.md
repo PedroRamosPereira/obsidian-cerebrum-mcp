@@ -62,9 +62,9 @@ obsidian-cerebrum-mcp/
 This repository is tuned for a single personal vault and accepts a few trade-offs:
 
 - Search results are eventually consistent. New or edited notes show up immediately in `get_note` and `list_notes`, while `search_notes` picks them up after the next scheduled Action run (every two hours) or a manual trigger.
-- Frontmatter parsing in `indexer/index.mjs` only reads inline single-line `tags: [a, b]` and indexes only the first tag in `metadata.tag`. Multiline YAML block lists are not parsed yet.
+- The frontmatter parser (`indexer/frontmatter.mjs`) reads inline single-line `tags: [a, b]` and YAML block lists (`tags:` followed by `- a`), but the indexer stores only the first tag in `metadata.tag`.
 - The indexer writes all chunks into a single `vectors.ndjson` file. Vaults larger than roughly 5,000 chunks would need batched upload files.
-- Write tools commit directly to `main`, relying on Git history for review and rollback. `okPath()` guards writes, while `get_note` can read any path present on `GITHUB_REF`.
+- Write tools commit directly to `main`, relying on Git history for review and rollback. `okPath()` limits `get_note` and the write tools to `.md` notes outside the config directories, while `list_notes` does not apply that filter and lists every `.md` in the `GITHUB_REF` tree.
 - `eval/perguntas.json` holds one sample question as a starting fixture; there is no automated evaluation runner in this repo yet.
 
 ## Setup and commands

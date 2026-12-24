@@ -36,7 +36,18 @@ function chunk(body) {
   const out = [];
   for (const s of secs) {
     let buf = "";
-    for (const para of s.lines.join("\n").trim().split(/\n\s*\n/)) {
+    const paras = [];
+    let curPara = [], inFence = false;
+    for (const line of s.lines) {
+      if (/^```/.test(line)) inFence = !inFence;
+      if (!inFence && !line.trim()) {
+        if (curPara.length) { paras.push(curPara.join("\n")); curPara = []; }
+      } else {
+        curPara.push(line);
+      }
+    }
+    if (curPara.length) paras.push(curPara.join("\n"));
+    for (const para of paras) {
       if (buf && tok(buf + para) > MAX_TOK) { out.push({ title: s.title, text: buf.trim() }); buf = ""; }
       buf += para + "\n\n";
     }

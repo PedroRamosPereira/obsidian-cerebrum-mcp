@@ -3,7 +3,7 @@ import { readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join, relative, sep } from "node:path";
 import { createHash } from "node:crypto";
 import { execFileSync } from "node:child_process";
-import { parse } from "./frontmatter.mjs";
+import { parse, tagMetadata } from "./frontmatter.mjs";
 
 const VAULT = process.argv[2];
 const INDEX = "obsidian";
@@ -90,7 +90,7 @@ for (let i = 0; i < chunks.length; i += BATCH) {
         title: c.title,
         folder: parts[0],
         project: parts[0] === "projetos" && parts.length > 2 ? parts[1] : "-",
-        tag: c.tags[0] ?? "-",
+        ...tagMetadata(c.tags),
         text: c.text.slice(0, 6000),
       },
     });

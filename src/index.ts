@@ -3,6 +3,7 @@ import { createMcpHandler } from "agents/mcp/server";
 import { env } from "cloudflare:workers";
 import { z } from "zod";
 import { okPath } from "./paths.js";
+import { hasTag, mergeTagMatches, parseTagSlots } from "./tags.js";
 
 const MODEL = "@cf/google/embeddinggemma-2";
 const text = (t: string) => ({ content: [{ type: "text" as const, text: t }] });
@@ -58,17 +59,60 @@ function createServer() {
       },
     },
     async ({ query, project, folder, tag, top_k }) => {
+      const limit = top_k ?? 8;
       const emb: any = await env.AI.run(MODEL as any, { input: [`task: search result | query: ${query}`] });
-      const filter = Object.fromEntries(
-        Object.entries({ project, folder, tag }).filter(([, v]) => v),
+      const vec = emb.data[0].embedding ?? emb.data[0];
+      const baseFilter = Object.fromEntries(
+        Object.entries({ project, folder }).filter(([, v]) => v),
       ) as Record<string, string>;
-      const res = await env.VECTORIZE.query(emb.data[0].embedding ?? emb.data[0], {
-        topK: top_k ?? 8,
-        returnMetadata: "all",
-        ...(Object.keys(filter).length ? { filter } : {}),
-      });
+
+      let matches: VectorizeMatch[];
+      if (!tag) {
+        const res = await env.VECTORIZE.query(vec, {
+          topK: limit,
+          returnMetadata: "all",
+          ...(Object.keys(baseFilter).length ? { filter: baseFilter } : {}),
+        });
+        matches = res.matches;
+      } else {
+        const slots = parseTagSlots(env.TAG_METADATA_SLOTS);
+        if (slots) {
+          const results = await Promise.all(
+            slots.map((slot) =>
+              env.VECTORIZE.query(vec, {
+                topK: limit,
+                returnMetadata: "all",
+                filter: { ...baseFilter, [slot]: tag },
+              }),
+            ),
+          );
+          matches = mergeTagMatches(
+            results.map((r) => r.matches),
+            limit,
+          );
+        } else {
+          // Antes de criar índices de metadados para tag2/tag3, combina a consulta indexada em `tag`
+          // com uma busca sem filtro de tag (topK <= 50) filtrada em memória por `metadata.tags`.
+          const [indexed, broad] = await Promise.all([
+            env.VECTORIZE.query(vec, {
+              topK: limit,
+              returnMetadata: "all",
+              filter: { ...baseFilter, tag },
+            }),
+            env.VECTORIZE.query(vec, {
+              topK: Math.min(50, Math.max(20, limit * 4)),
+              returnMetadata: "all",
+              ...(Object.keys(baseFilter).length ? { filter: baseFilter } : {}),
+            }),
+          ]);
+          matches = mergeTagMatches(
+            [indexed.matches, broad.matches.filter((m) => hasTag(m.metadata, tag))],
+            limit,
+          );
+        }
+      }
       return text(
-        res.matches
+        matches
           .map((m) => `[${m.score.toFixed(3)}] ${m.metadata?.path} > ${m.metadata?.title}\n${m.metadata?.text}`)
           .join("\n\n---\n\n") || "Nenhum resultado.",
       );

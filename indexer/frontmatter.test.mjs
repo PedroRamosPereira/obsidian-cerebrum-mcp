@@ -1,7 +1,7 @@
 // uso: node --test indexer/
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { parse } from "./frontmatter.mjs";
+import { parse, tagMetadata } from "./frontmatter.mjs";
 
 test("tags em linha: tags: [a, b]", () => {
   assert.deepEqual(parse("---\ntags: [projeto, choose-mcp]\n---\n# T\n").tags, ["projeto", "choose-mcp"]);
@@ -28,4 +28,14 @@ test("sem tags ou sem frontmatter devolve lista vazia e corpo intacto", () => {
 
 test("corpo sai sem o frontmatter", () => {
   assert.equal(parse("---\ntags:\n  - a\n---\n# T\n").body, "# T\n");
+});
+
+test("tagMetadata preserva todas as tags sem duplicatas e preenche tag/tag2/tag3", () => {
+  assert.deepEqual(tagMetadata(["nota-projeto", "cerebrum-mcp", "mcp", "extra", "mcp"]), {
+    tag: "nota-projeto",
+    tag2: "cerebrum-mcp",
+    tag3: "mcp",
+    tags: "nota-projeto,cerebrum-mcp,mcp,extra",
+  });
+  assert.deepEqual(tagMetadata([]), { tag: "-", tag2: "-", tag3: "-", tags: "-" });
 });

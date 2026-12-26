@@ -3,6 +3,7 @@ import { createMcpHandler } from "agents/mcp/server";
 import { env } from "cloudflare:workers";
 import { z } from "zod";
 import { okPath } from "./paths.js";
+import { extractWikilinks, findBacklinks, formatLinksResult, prioritizeCandidates, resolveWikilink } from "./links.js";
 
 const MODEL = "@cf/google/embeddinggemma-2";
 const text = (t: string) => ({ content: [{ type: "text" as const, text: t }] });
@@ -102,6 +103,61 @@ function createServer() {
       const prefix = clean ? `${clean}/` : "";
       return text(
         tree.filter((t) => t.type === "blob" && t.path.endsWith(".md") && t.path.startsWith(prefix)).map((t) => t.path).join("\n"),
+      );
+    },
+  );
+
+  server.registerTool(
+    "get_links",
+    {
+      description:
+        "Devolve os wikilinks ([[...]]) de saída de uma nota e os backlinks (notas que citam esta nota). Opcional: informe `folder` para focar a busca de backlinks.",
+      inputSchema: {
+        path: z.string(),
+        folder: z.string().optional(),
+      },
+    },
+    async ({ path, folder }) => {
+      if (!okPath(path)) return fail(`Caminho não permitido: ${path}`);
+      const [noteRes, treeRes] = await Promise.all([
+        gh(`contents/${enc(path)}?ref=${env.GITHUB_REF}`, "application/vnd.github.raw+json"),
+        gh(`git/trees/${env.GITHUB_REF}?recursive=1`, J),
+      ]);
+      if (!noteRes.ok) return fail(`GitHub respondeu ${noteRes.status} para ${path}`);
+      if (!treeRes.ok) return fail(`GitHub respondeu ${treeRes.status} ao listar árvore.`);
+
+      const body = await noteRes.text();
+      const { tree } = (await treeRes.json()) as { tree: { path: string; type: string }[] };
+      const allPaths = tree.filter((t) => t.type === "blob" && okPath(t.path)).map((t) => t.path);
+
+      const outgoing = extractWikilinks(body).map((target) => ({
+        target,
+        resolved: resolveWikilink(target, allPaths, path),
+      }));
+
+      const { candidates, total, truncated } = prioritizeCandidates(path, allPaths, folder, 40);
+      const scannedNotes: { path: string; body: string }[] = [];
+      for (let i = 0; i < candidates.length; i += 8) {
+        const batch = candidates.slice(i, i + 8);
+        const fetched = await Promise.all(
+          batch.map(async (p) => {
+            const r = await gh(`contents/${enc(p)}?ref=${env.GITHUB_REF}`, "application/vnd.github.raw+json");
+            return r.ok ? { path: p, body: await r.text() } : null;
+          }),
+        );
+        for (const item of fetched) if (item) scannedNotes.push(item);
+      }
+
+      const backlinks = findBacklinks(path, scannedNotes, allPaths);
+      return text(
+        formatLinksResult({
+          path,
+          outgoing,
+          backlinks,
+          scanned: scannedNotes.length,
+          total,
+          truncated,
+        }),
       );
     },
   );

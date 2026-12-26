@@ -13,8 +13,11 @@ const MAX_TOK = 400, MIN_TOK = 40, BATCH = 16;
 const { CLOUDFLARE_ACCOUNT_ID: ACC, CLOUDFLARE_API_TOKEN: TOKEN } = process.env;
 const tok = (s) => Math.max(1, Math.round(s.length / 3.5));
 
+const SKIP_DIRS = new Set([".obsidian", ".claude", ".claudian", ".agents", ".git", ".github"]);
+
 function* walk(dir) {
   for (const e of readdirSync(dir, { withFileTypes: true })) {
+    if (e.isDirectory() && SKIP_DIRS.has(e.name.toLowerCase())) continue;
     const p = join(dir, e.name);
     if (e.isDirectory()) yield* walk(p);
     else if (e.name.endsWith(".md")) yield p;

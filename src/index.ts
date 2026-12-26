@@ -2,7 +2,8 @@ import { McpServer } from "@modelcontextprotocol/server";
 import { createMcpHandler } from "agents/mcp/server";
 import { env } from "cloudflare:workers";
 import { z } from "zod";
-import { okPath } from "./paths.js";
+import { okPath, okReadPath, parseAllowedFolders } from "./paths.js";
+import { registerVaultPrompts, registerVaultResources } from "./resources-prompts.js";
 
 const MODEL = "@cf/google/embeddinggemma-2";
 const text = (t: string) => ({ content: [{ type: "text" as const, text: t }] });
@@ -152,6 +153,23 @@ function createServer() {
       return commit(path, cur.body.replace(/\n*$/, "\n") + add.replace(/^\n*/, "\n"), cur.sha, message ?? `acrescenta em ${path}`);
     },
   );
+
+  const allowedReadFolders = parseAllowedFolders(env.ALLOWED_READ_FOLDERS);
+  registerVaultResources(server, {
+    isAllowedPath: (p) => okReadPath(p, allowedReadFolders),
+    listPaths: async () => {
+      const r = await gh(`git/trees/${env.GITHUB_REF}?recursive=1`, J);
+      if (!r.ok) throw new Error(`GitHub respondeu ${r.status} ao listar notas`);
+      const { tree } = (await r.json()) as { tree: { path: string; type: string }[] };
+      return tree.filter((t) => t.type === "blob" && t.path.endsWith(".md")).map((t) => t.path);
+    },
+    readRawNote: async (path) => {
+      const r = await gh(`contents/${enc(path)}?ref=${env.GITHUB_REF}`, "application/vnd.github.raw+json");
+      return r.ok ? { ok: true as const, text: await r.text() } : { ok: false as const, status: r.status };
+    },
+  });
+
+  registerVaultPrompts(server);
 
   return server;
 }

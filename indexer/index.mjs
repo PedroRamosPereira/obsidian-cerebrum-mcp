@@ -44,7 +44,7 @@ function chunk(body) {
   }
   return out.reduce((acc, c) => {
     const prev = acc.at(-1);
-    if (prev && tok(c.text) < MIN_TOK && tok(prev.text + c.text) <= MAX_TOK) prev.text += "\n" + c.text;
+    if (prev && tok(c.text) < MIN_TOK && tok(prev.text + c.text) <= MAX_TOK) prev.text += "\n\n" + c.text;
     else acc.push(c);
     return acc;
   }, []);

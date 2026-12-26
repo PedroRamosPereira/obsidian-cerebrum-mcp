@@ -1,15 +1,19 @@
-// uso: node indexer/index.mjs <pasta-do-vault>   (Node 20+, sem dependências)
+// uso: node indexer/index.mjs <pasta-do-vault> [--state=.indexer-state.json] [--full]   (Node 20+, sem dependências)
 import { readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join, relative, sep } from "node:path";
-import { createHash } from "node:crypto";
 import { execFileSync } from "node:child_process";
 import { parse } from "./frontmatter.mjs";
+import { chunkHash, chunkId, diffChunks, loadState, saveState } from "./incremental.mjs";
 
-const VAULT = process.argv[2];
+const args = process.argv.slice(2);
+const VAULT = args.find((a) => !a.startsWith("--"));
+const STATE_FILE = args.find((a) => a.startsWith("--state="))?.slice(8) ?? process.env.INDEX_STATE_FILE ?? "";
+const FULL_MODE = args.includes("--full") || process.env.FORCE_REINDEX === "true";
+
 const INDEX = "obsidian";
 const MODEL = "@cf/google/embeddinggemma-2";
 const INCLUDE = ["projetos", "estudos", "notas"]; // linkedin/ fica fora até você decidir
-const MAX_TOK = 400, MIN_TOK = 40, BATCH = 16;
+const MAX_TOK = 400, MIN_TOK = 40, BATCH = 16, UPSERT_BATCH = 5000;
 const { CLOUDFLARE_ACCOUNT_ID: ACC, CLOUDFLARE_API_TOKEN: TOKEN } = process.env;
 const tok = (s) => Math.max(1, Math.round(s.length / 3.5));
 
@@ -65,57 +69,75 @@ async function embed(texts) {
   return vecs;
 }
 
-const chunks = [];
+const prepared = [];
 for (const top of INCLUDE) {
   let files = [];
   try { files = [...walk(join(VAULT, top))]; } catch { continue; } // pasta pode não existir
   for (const file of files) {
     const path = relative(VAULT, file).split(sep).join("/");
     const { body, tags } = parse(readFileSync(file, "utf8").replace(/\r\n/g, "\n"));
-    chunk(body).forEach((c, i) => chunks.push({ path, i, tags, ...c }));
-  }
-}
-
-const rows = [];
-for (let i = 0; i < chunks.length; i += BATCH) {
-  const batch = chunks.slice(i, i + BATCH);
-  const vecs = await embed(batch.map((c) => `title: ${c.path} > ${c.title || 'none'} | text: ${c.text}`));
-  batch.forEach((c, k) => {
-    const parts = c.path.split("/");
-    rows.push({
-      id: createHash("sha1").update(`${c.path}#${c.i}`).digest("hex").slice(0, 32),
-      values: vecs[k],
-      metadata: {
-        path: c.path,
+    const parts = path.split("/");
+    chunk(body).forEach((c, i) => {
+      const embedText = `title: ${path} > ${c.title || "none"} | text: ${c.text}`;
+      const metadata = {
+        path,
         title: c.title,
         folder: parts[0],
         project: parts[0] === "projetos" && parts.length > 2 ? parts[1] : "-",
-        tag: c.tags[0] ?? "-",
+        tag: tags[0] ?? "-",
         text: c.text.slice(0, 6000),
-      },
+      };
+      prepared.push({
+        id: chunkId(path, i),
+        hash: chunkHash(embedText, metadata),
+        embedText,
+        metadata,
+      });
+    });
+  }
+}
+
+// trava contra clone vazio: sem isso a limpeza abaixo apagaria o índice inteiro
+if (!prepared.length) throw new Error("nenhum chunk gerado, abortando");
+
+const prevState = FULL_MODE ? null : loadState(STATE_FILE);
+const diff = diffChunks(prepared, prevState);
+
+const rows = [];
+for (let i = 0; i < diff.changed.length; i += BATCH) {
+  const batch = diff.changed.slice(i, i + BATCH);
+  const vecs = await embed(batch.map((c) => c.embedText));
+  batch.forEach((c, k) => {
+    rows.push({
+      id: c.id,
+      values: vecs[k],
+      metadata: c.metadata,
     });
   });
 }
 
-// trava contra clone vazio: sem isso a limpeza abaixo apagaria o índice inteiro
-if (!rows.length) throw new Error("nenhum chunk gerado, abortando");
-
-// ponytail: um arquivo só; divida em lotes de 5.000 se o vault passar disso
-writeFileSync("vectors.ndjson", rows.map((r) => JSON.stringify(r)).join("\n"));
-execFileSync("npx", ["wrangler", "vectorize", "upsert", INDEX, "--file=vectors.ndjson"], { stdio: "inherit" });
+for (let i = 0; i < rows.length; i += UPSERT_BATCH) {
+  const part = rows.slice(i, i + UPSERT_BATCH);
+  writeFileSync("vectors.ndjson", part.map((r) => JSON.stringify(r)).join("\n"));
+  execFileSync("npx", ["wrangler", "vectorize", "upsert", INDEX, "--file=vectors.ndjson"], { stdio: "inherit" });
+}
 
 // remove vetores de notas apagadas ou de chunks que deixaram de existir
-const keep = new Set(rows.map((r) => r.id));
-const stale = [];
-let cursor;
-do {
-  const args = ["wrangler", "vectorize", "list-vectors", INDEX, "--count=1000", "--json"];
-  if (cursor) args.push(`--cursor=${cursor}`);
-  const out = JSON.parse(execFileSync("npx", args, { encoding: "utf8" })); // confira esse formato na 1ª execução
-  for (const v of out.vectors ?? []) if (!keep.has(v.id ?? v)) stale.push(v.id ?? v);
-  cursor = out.isTruncated ? out.nextCursor : undefined;
-} while (cursor);
+let stale = diff.removed;
+if (diff.full) {
+  const keep = new Set(prepared.map((r) => r.id));
+  stale = [];
+  let cursor;
+  do {
+    const argsList = ["wrangler", "vectorize", "list-vectors", INDEX, "--count=1000", "--json"];
+    if (cursor) argsList.push(`--cursor=${cursor}`);
+    const out = JSON.parse(execFileSync("npx", argsList, { encoding: "utf8" })); // confira esse formato na 1ª execução
+    for (const v of out.vectors ?? []) if (!keep.has(v.id ?? v)) stale.push(v.id ?? v);
+    cursor = out.isTruncated ? out.nextCursor : undefined;
+  } while (cursor);
+}
 for (let i = 0; i < stale.length; i += 100)
   execFileSync("npx", ["wrangler", "vectorize", "delete-vectors", INDEX, "--ids", ...stale.slice(i, i + 100)], { stdio: "inherit" });
 
-console.log(`${rows.length} chunks gravados, ${stale.length} removidos`);
+saveState(STATE_FILE, diff.nextState);
+console.log(`${rows.length} chunks gravados (${diff.unchangedCount} sem mudança), ${stale.length} removidos`);

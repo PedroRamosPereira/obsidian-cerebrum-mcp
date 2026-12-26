@@ -3,6 +3,7 @@ import { createMcpHandler } from "agents/mcp/server";
 import { env } from "cloudflare:workers";
 import { z } from "zod";
 import { okPath } from "./paths.js";
+import { buildCacheHints } from "./mcp-config.js";
 
 const MODEL = "@cf/google/embeddinggemma-2";
 const text = (t: string) => ({ content: [{ type: "text" as const, text: t }] });
@@ -42,7 +43,10 @@ async function commit(path: string, content: string, sha: string | undefined, ms
 }
 
 function createServer() {
-  const server = new McpServer({ name: "cerebrum", version: "1.0.0" });
+  const server = new McpServer(
+    { name: "cerebrum", version: "1.0.0" },
+    { cacheHints: buildCacheHints(env) },
+  );
 
   server.registerTool(
     "search_notes",

@@ -2,7 +2,7 @@ import { McpServer } from "@modelcontextprotocol/server";
 import { createMcpHandler } from "agents/mcp/server";
 import { env } from "cloudflare:workers";
 import { z } from "zod";
-import { okPath } from "./paths.js";
+import { okPath, okReadPath, parseAllowedFolders } from "./paths.js";
 
 const MODEL = "@cf/google/embeddinggemma-2";
 const text = (t: string) => ({ content: [{ type: "text" as const, text: t }] });
@@ -82,7 +82,7 @@ function createServer() {
       inputSchema: { path: z.string() },
     },
     async ({ path }) => {
-      if (!okPath(path)) return fail(`Caminho não permitido: ${path}`);
+      if (!okReadPath(path, parseAllowedFolders(env.ALLOWED_READ_FOLDERS))) return fail(`Caminho não permitido: ${path}`);
       const r = await gh(`contents/${enc(path)}?ref=${env.GITHUB_REF}`, "application/vnd.github.raw+json");
       return r.ok ? text(await r.text()) : { isError: true, ...text(`GitHub respondeu ${r.status} para ${path}`) };
     },

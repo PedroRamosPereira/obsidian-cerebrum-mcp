@@ -133,7 +133,8 @@ function createServer() {
       if (!okPath(path)) return fail(`Caminho não permitido: ${path}`);
       const cur = await current(path);
       if (!cur) return fail(`${path} não existe.`);
-      const n = cur.body.split(old_text).length - 1;
+      let n = 0; // conta também ocorrências sobrepostas, que split() pula
+      for (let i = cur.body.indexOf(old_text); i !== -1; i = cur.body.indexOf(old_text, i + 1)) n++;
       if (n !== 1) return fail(`old_text aparece ${n} vezes em ${path}; precisa aparecer exatamente 1.`);
       return commit(path, cur.body.replace(old_text, () => new_text), cur.sha, message ?? `edita ${path}`);
     },

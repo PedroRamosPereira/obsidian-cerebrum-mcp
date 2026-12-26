@@ -3,6 +3,7 @@ import { createMcpHandler } from "agents/mcp/server";
 import { env } from "cloudflare:workers";
 import { z } from "zod";
 import { okPath } from "./paths.js";
+import { formatRecentChanges, normalizeSince, summarizeChanges, type CommitDetail } from "./recent-changes.js";
 
 const MODEL = "@cf/google/embeddinggemma-2";
 const text = (t: string) => ({ content: [{ type: "text" as const, text: t }] });
@@ -103,6 +104,56 @@ function createServer() {
       return text(
         tree.filter((t) => t.type === "blob" && t.path.endsWith(".md") && t.path.startsWith(prefix)).map((t) => t.path).join("\n"),
       );
+    },
+  );
+
+  server.registerTool(
+    "recent_changes",
+    {
+      description:
+        "Lista notas (.md) alteradas desde uma data (ISO 8601 ou AAAA-MM-DD), lendo os commits direto do GitHub e indicando se o commit veio do MCP (mcp:) ou de edição manual.",
+      inputSchema: {
+        since: z.string().describe("Data/hora inicial em ISO 8601 (ex.: 2026-12-15 ou 2026-12-15T00:00:00Z)"),
+        folder: z.string().optional().describe("Opcional: filtra notas dentro de uma pasta (ex.: projetos/cerebrum-mcp)"),
+        limit: z.number().int().min(1).max(20).optional().describe("Máximo de commits a inspecionar (padrão: 15, máx.: 20)"),
+      },
+    },
+    async ({ since, folder, limit }) => {
+      const iso = normalizeSince(since);
+      if (!iso) return fail(`Data inválida em since: ${since}. Use ISO 8601 (ex.: 2026-12-15).`);
+
+      const perPage = limit ?? 15;
+      const listRes = await gh(
+        `commits?sha=${encodeURIComponent(env.GITHUB_REF)}&since=${encodeURIComponent(iso)}&per_page=${perPage}`,
+        J,
+      );
+      if (!listRes.ok) return fail(`GitHub respondeu ${listRes.status} ao listar commits.`);
+
+      const items = (await listRes.json()) as {
+        sha: string;
+        commit?: { message?: string; committer?: { date?: string }; author?: { date?: string } };
+      }[];
+      if (!items.length) return text("Nenhuma nota alterada no período.");
+
+      const details = await Promise.all(
+        items.map(async (item): Promise<CommitDetail> => {
+          const r = await gh(`commits/${encodeURIComponent(item.sha)}`, J);
+          if (!r.ok) throw new Error(`GitHub respondeu ${r.status} ao ler commit ${item.sha.slice(0, 7)}`);
+          const j = (await r.json()) as {
+            sha: string;
+            commit?: { message?: string; committer?: { date?: string }; author?: { date?: string } };
+            files?: { filename: string; status?: string }[];
+          };
+          return {
+            sha: j.sha,
+            date: j.commit?.committer?.date ?? j.commit?.author?.date ?? "",
+            message: j.commit?.message ?? "",
+            files: j.files ?? [],
+          };
+        }),
+      );
+
+      return text(formatRecentChanges(summarizeChanges(details, { folder, isAllowed: okPath })));
     },
   );
 

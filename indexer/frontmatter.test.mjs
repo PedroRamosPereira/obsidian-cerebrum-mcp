@@ -29,3 +29,8 @@ test("sem tags ou sem frontmatter devolve lista vazia e corpo intacto", () => {
 test("corpo sai sem o frontmatter", () => {
   assert.equal(parse("---\ntags:\n  - a\n---\n# T\n").body, "# T\n");
 });
+
+test("remove BOM UTF-8 antes de ler o frontmatter", () => {
+  assert.deepEqual(parse("\uFEFF---\ntags: [projeto]\n---\n# Titulo\n"), { body: "# Titulo\n", tags: ["projeto"] });
+  assert.deepEqual(parse("\uFEFFsem frontmatter"), { body: "sem frontmatter", tags: [] });
+});

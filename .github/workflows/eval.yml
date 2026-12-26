@@ -1,0 +1,19 @@
+name: avaliar-busca
+on:
+  workflow_dispatch:
+jobs:
+  eval:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm run eval
+        env:
+          MCP_URL: ${{ secrets.MCP_URL }}
+          MCP_TOKEN: ${{ secrets.MCP_TOKEN }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: eval-resultados
+          path: eval/resultados/*.json

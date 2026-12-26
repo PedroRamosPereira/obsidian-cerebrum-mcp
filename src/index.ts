@@ -3,6 +3,7 @@ import { createMcpHandler } from "agents/mcp/server";
 import { env } from "cloudflare:workers";
 import { z } from "zod";
 import { okPath } from "./paths.js";
+import { applyBoost, isBoostEnabled, parseFolderWeights } from "./boost.js";
 
 const MODEL = "@cf/google/embeddinggemma-2";
 const text = (t: string) => ({ content: [{ type: "text" as const, text: t }] });
@@ -58,17 +59,29 @@ function createServer() {
       },
     },
     async ({ query, project, folder, tag, top_k }) => {
+      const limit = top_k ?? 8;
+      const useBoost = isBoostEnabled(env.ENABLE_BOOST);
       const emb: any = await env.AI.run(MODEL as any, { input: [`task: search result | query: ${query}`] });
       const filter = Object.fromEntries(
         Object.entries({ project, folder, tag }).filter(([, v]) => v),
       ) as Record<string, string>;
       const res = await env.VECTORIZE.query(emb.data[0].embedding ?? emb.data[0], {
-        topK: top_k ?? 8,
+        topK: useBoost ? Math.min(50, Math.max(20, limit)) : limit,
         returnMetadata: "all",
         ...(Object.keys(filter).length ? { filter } : {}),
       });
+      const recencyWeight = env.BOOST_RECENCY_WEIGHT !== undefined && Number.isFinite(Number(env.BOOST_RECENCY_WEIGHT))
+        ? Number(env.BOOST_RECENCY_WEIGHT)
+        : 0.05;
+      const matches = useBoost
+        ? applyBoost(res.matches, {
+            topK: limit,
+            folderWeights: parseFolderWeights(env.BOOST_FOLDER_WEIGHTS),
+            recencyWeight,
+          })
+        : res.matches;
       return text(
-        res.matches
+        matches
           .map((m) => `[${m.score.toFixed(3)}] ${m.metadata?.path} > ${m.metadata?.title}\n${m.metadata?.text}`)
           .join("\n\n---\n\n") || "Nenhum resultado.",
       );

@@ -1,9 +1,10 @@
 // uso: node indexer/index.mjs <pasta-do-vault>   (Node 20+, sem dependências)
-import { readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { join, relative, sep } from "node:path";
 import { createHash } from "node:crypto";
 import { execFileSync } from "node:child_process";
 import { parse } from "./frontmatter.mjs";
+import { isFullGitHistory, noteUpdatedAt } from "./dates.mjs";
 
 const VAULT = process.argv[2];
 const INDEX = "obsidian";
@@ -65,14 +66,17 @@ async function embed(texts) {
   return vecs;
 }
 
+const useGitHistory = isFullGitHistory(VAULT);
 const chunks = [];
 for (const top of INCLUDE) {
   let files = [];
   try { files = [...walk(join(VAULT, top))]; } catch { continue; } // pasta pode não existir
   for (const file of files) {
     const path = relative(VAULT, file).split(sep).join("/");
-    const { body, tags } = parse(readFileSync(file, "utf8").replace(/\r\n/g, "\n"));
-    chunk(body).forEach((c, i) => chunks.push({ path, i, tags, ...c }));
+    const rawText = readFileSync(file, "utf8").replace(/\r\n/g, "\n");
+    const updatedAt = noteUpdatedAt(VAULT, path, rawText, statSync(file).mtimeMs, useGitHistory);
+    const { body, tags } = parse(rawText);
+    chunk(body).forEach((c, i) => chunks.push({ path, i, tags, updatedAt, ...c }));
   }
 }
 
@@ -91,6 +95,7 @@ for (let i = 0; i < chunks.length; i += BATCH) {
         folder: parts[0],
         project: parts[0] === "projetos" && parts.length > 2 ? parts[1] : "-",
         tag: c.tags[0] ?? "-",
+        updated_at: c.updatedAt,
         text: c.text.slice(0, 6000),
       },
     });

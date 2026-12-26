@@ -18,6 +18,9 @@ test("rejeita pastas de ferramenta e travessia de caminho", () => {
   assert.equal(okPath(".obsidian/note.md"), false);
   assert.equal(okPath(".claude/settings.local.json.md"), false);
   assert.equal(okPath(".github/workflows/ci.md"), false);
+  assert.equal(okPath("projetos/x/.claude/commands/y.md"), false);
+  assert.equal(okPath("notas/.Obsidian/z.md"), false);
+  assert.equal(okPath("projetos/x.claude/y.md"), true);
   assert.equal(okPath("projetos/../secreto.md"), false);
   assert.equal(okPath("projetos//nota.md"), false);
 });

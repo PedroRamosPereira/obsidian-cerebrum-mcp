@@ -29,3 +29,7 @@ test("sem tags ou sem frontmatter devolve lista vazia e corpo intacto", () => {
 test("corpo sai sem o frontmatter", () => {
   assert.equal(parse("---\ntags:\n  - a\n---\n# T\n").body, "# T\n");
 });
+
+test("frontmatter vazio não engole o corpo até a próxima linha ---", () => {
+  assert.deepEqual(parse("---\n---\n# T\n\n---\nfim\n"), { body: "# T\n\n---\nfim\n", tags: [] });
+});

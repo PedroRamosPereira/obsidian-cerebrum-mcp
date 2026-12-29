@@ -34,20 +34,19 @@ test("readChunks lê só as pastas pedidas, com tags e caminho relativo", () => 
 });
 
 test("embedText e toRow montam o texto e os metadados do vetor", () => {
-  const c = { path: "projetos/x/n.md", i: 0, title: "", tags: [], text: "corpo" };
+  const c = { path: "projetos/x/n.md", title: "", tags: [], text: "corpo" };
   assert.equal(embedText(c), "title: projetos/x/n.md > none | text: corpo");
-  const { id, values, metadata } = toRow(c, [1]);
-  assert.match(id, /^[0-9a-f]{32}$/);
+  const { id, values, metadata } = toRow("id1", c, [1]);
+  assert.equal(id, "id1");
   assert.deepEqual(values, [1]);
   assert.deepEqual(metadata, { path: "projetos/x/n.md", title: "", folder: "projetos", project: "x", tag: "-", text: "corpo" });
-  assert.equal(toRow({ ...c, path: "projetos/solta.md" }, []).metadata.project, "-");
+  assert.equal(toRow("id1", { ...c, path: "projetos/solta.md" }, []).metadata.project, "-");
 });
 
-test("chunkId depende de modelo, caminho, título, tags e texto, e não da posição", () => {
-  const c = { path: "notas/a.md", i: 0, title: "T", tags: ["x"], text: "corpo" };
+test("chunkId depende de modelo, caminho, título, tags e texto", () => {
+  const c = { path: "notas/a.md", title: "T", tags: ["x"], text: "corpo" };
   const id = chunkId("m1", c);
   assert.match(id, /^[0-9a-f]{32}$/);
-  assert.equal(chunkId("m1", { ...c, i: 5 }), id);
   const others = [
     chunkId("m2", c),
     ...[{ path: "notas/b.md" }, { title: "U" }, { tags: ["y"] }, { text: "outro" }].map((d) => chunkId("m1", { ...c, ...d })),

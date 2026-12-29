@@ -53,7 +53,7 @@ export function readChunks(vault, include) {
     for (const file of walk(join(vault, top))) {
       const path = relative(vault, file).split(sep).join("/");
       const { body, tags } = parse(readFileSync(file, "utf8").replace(/\r\n/g, "\n"));
-      chunk(body).forEach((c, i) => chunks.push({ path, i, tags, ...c }));
+      for (const c of chunk(body)) chunks.push({ path, tags, ...c });
     }
   }
   return chunks;
@@ -61,12 +61,15 @@ export function readChunks(vault, include) {
 
 export const embedText = (c) => `title: ${c.path} > ${c.title || "none"} | text: ${c.text}`;
 
-export const chunkId = (c) => createHash("sha1").update(`${c.path}#${c.i}`).digest("hex").slice(0, 32);
+// O ID muda quando o conteúdo muda. Se embedText ou toRow mudarem de formato, inclua uma versão aqui,
+// senão os vetores antigos parecem atuais e não são refeitos.
+export const chunkId = (model, c) =>
+  createHash("sha256").update(JSON.stringify([model, c.path, c.title, c.tags, c.text])).digest("hex").slice(0, 32);
 
-export function toRow(c, values) {
+export function toRow(id, c, values) {
   const parts = c.path.split("/");
   return {
-    id: chunkId(c),
+    id,
     values,
     metadata: {
       path: c.path,

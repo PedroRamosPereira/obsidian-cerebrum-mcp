@@ -1,7 +1,7 @@
 // uso: node indexer/index.mjs <pasta-do-vault>   (Node 20+, sem dependências)
 import { writeFileSync } from "node:fs";
 import { execFileSync } from "node:child_process";
-import { embedText, readChunks, toRow } from "./lib.mjs";
+import { chunkId, embedText, readChunks, toRow } from "./lib.mjs";
 
 const VAULT = process.argv[2];
 const INDEX = "obsidian";
@@ -9,6 +9,20 @@ const MODEL = "@cf/google/embeddinggemma-2";
 const INCLUDE = ["projetos", "estudos", "notas"]; // linkedin/ fica fora até você decidir
 const BATCH = 16;
 const { CLOUDFLARE_ACCOUNT_ID: ACC, CLOUDFLARE_API_TOKEN: TOKEN } = process.env;
+
+const vectorize = (op, args, opts) => execFileSync("npx", ["wrangler", "vectorize", op, INDEX, ...args], opts);
+
+function listIds() {
+  const ids = [];
+  let cursor;
+  do {
+    const args = ["--count=1000", "--json", ...(cursor ? [`--cursor=${cursor}`] : [])];
+    const page = JSON.parse(vectorize("list-vectors", args, { encoding: "utf8" }));
+    ids.push(...page.vectors.map((v) => v.id));
+    cursor = page.isTruncated ? page.nextCursor : undefined;
+  } while (cursor);
+  return ids;
+}
 
 async function embed(texts) {
   const r = await fetch(`https://api.cloudflare.com/client/v4/accounts/${ACC}/ai/run/${MODEL}`, {
@@ -26,34 +40,31 @@ async function embed(texts) {
 }
 
 if (!VAULT) throw new Error("uso: node indexer/index.mjs <pasta-do-vault>");
-const chunks = readChunks(VAULT, INCLUDE);
-
-const rows = [];
-for (let i = 0; i < chunks.length; i += BATCH) {
-  const batch = chunks.slice(i, i + BATCH);
-  const vecs = await embed(batch.map(embedText));
-  batch.forEach((c, k) => rows.push(toRow(c, vecs[k])));
-}
+// por ID: trechos idênticos na mesma nota viram um vetor só
+const chunks = new Map(readChunks(VAULT, INCLUDE).map((c) => [chunkId(MODEL, c), c]));
 
 // trava contra clone vazio: sem isso a limpeza abaixo apagaria o índice inteiro
-if (!rows.length) throw new Error("nenhum chunk gerado, abortando");
+if (!chunks.size) throw new Error("nenhum chunk gerado, abortando");
 
-// ponytail: um arquivo só; divida em lotes de 5.000 se o vault passar disso
-writeFileSync("vectors.ndjson", rows.map((r) => JSON.stringify(r)).join("\n"));
-execFileSync("npx", ["wrangler", "vectorize", "upsert", INDEX, "--file=vectors.ndjson"], { stdio: "inherit" });
+const existing = new Set(listIds());
+const fresh = [...chunks].filter(([id]) => !existing.has(id));
+const stale = [...existing].filter((id) => !chunks.has(id));
 
-// remove vetores de notas apagadas ou de chunks que deixaram de existir
-const keep = new Set(rows.map((r) => r.id));
-const stale = [];
-let cursor;
-do {
-  const args = ["wrangler", "vectorize", "list-vectors", INDEX, "--count=1000", "--json"];
-  if (cursor) args.push(`--cursor=${cursor}`);
-  const out = JSON.parse(execFileSync("npx", args, { encoding: "utf8" })); // confira esse formato na 1ª execução
-  for (const v of out.vectors ?? []) if (!keep.has(v.id ?? v)) stale.push(v.id ?? v);
-  cursor = out.isTruncated ? out.nextCursor : undefined;
-} while (cursor);
+const rows = [];
+for (let i = 0; i < fresh.length; i += BATCH) {
+  const batch = fresh.slice(i, i + BATCH);
+  const vecs = await embed(batch.map(([, c]) => embedText(c)));
+  batch.forEach(([id, c], k) => rows.push(toRow(id, c, vecs[k])));
+}
+
+if (rows.length) {
+  // ponytail: um arquivo só; divida em lotes de 5.000 se houver mais chunks novos que isso de uma vez
+  writeFileSync("vectors.ndjson", rows.map((r) => JSON.stringify(r)).join("\n"));
+  vectorize("upsert", ["--file=vectors.ndjson"], { stdio: "inherit" });
+}
+
+// só depois de gravar: se algo acima falhar, os vetores antigos continuam respondendo à busca
 for (let i = 0; i < stale.length; i += 100)
-  execFileSync("npx", ["wrangler", "vectorize", "delete-vectors", INDEX, "--ids", ...stale.slice(i, i + 100)], { stdio: "inherit" });
+  vectorize("delete-vectors", ["--ids", ...stale.slice(i, i + 100)], { stdio: "inherit" });
 
-console.log(`${rows.length} chunks gravados, ${stale.length} removidos`);
+console.log(`${rows.length} chunks novos gravados, ${chunks.size - rows.length} sem mudança, ${stale.length} removidos`);

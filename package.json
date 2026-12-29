@@ -19,7 +19,8 @@
     "zod": "^4.6.7"
   },
   "version": "1.0.0",
-  "description": "",
+  "description": "Servidor MCP remoto para busca semântica e edição segura de notas de um vault do Obsidian, em Cloudflare Workers.",
+  "license": "ISC",
   "main": "index.js",
   "keywords": []
 }

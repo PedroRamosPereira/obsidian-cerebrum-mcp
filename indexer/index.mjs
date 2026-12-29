@@ -25,6 +25,7 @@ async function embed(texts) {
   return vecs;
 }
 
+if (!VAULT) throw new Error("uso: node indexer/index.mjs <pasta-do-vault>");
 const chunks = readChunks(VAULT, INCLUDE);
 
 const rows = [];

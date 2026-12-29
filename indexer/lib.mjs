@@ -1,5 +1,5 @@
 // Parte do indexador que não usa rede: ler o vault, cortar as notas e montar os vetores.
-import { readdirSync, readFileSync } from "node:fs";
+import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join, relative, sep } from "node:path";
 import { createHash } from "node:crypto";
 import { parse } from "./frontmatter.mjs";
@@ -45,11 +45,12 @@ export function chunk(body) {
 }
 
 export function readChunks(vault, include) {
+  // pasta ausente viraria "notas apagadas" e os vetores dela sairiam do índice
+  const missing = include.filter((top) => !statSync(join(vault, top), { throwIfNoEntry: false })?.isDirectory());
+  if (missing.length) throw new Error(`pasta(s) de INCLUDE ausente(s) no vault: ${missing.join(", ")}. Nada foi gravado nem apagado.`);
   const chunks = [];
   for (const top of include) {
-    let files = [];
-    try { files = [...walk(join(vault, top))]; } catch { continue; } // pasta pode não existir
-    for (const file of files) {
+    for (const file of walk(join(vault, top))) {
       const path = relative(vault, file).split(sep).join("/");
       const { body, tags } = parse(readFileSync(file, "utf8").replace(/\r\n/g, "\n"));
       chunk(body).forEach((c, i) => chunks.push({ path, i, tags, ...c }));

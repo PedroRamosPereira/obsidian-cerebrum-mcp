@@ -5,6 +5,7 @@
   "scripts": {
     "deploy": "wrangler deploy",
     "typecheck": "tsc --noEmit",
+    "eval": "node eval/run.mjs",
     "test": "node --test --experimental-strip-types \"{test,indexer,eval}/**/*.test.{ts,mjs}\""
   },
   "devDependencies": {

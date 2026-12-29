@@ -1,0 +1,79 @@
+// Parte do indexador que não usa rede: ler o vault, cortar as notas e montar os vetores.
+import { readdirSync, readFileSync } from "node:fs";
+import { join, relative, sep } from "node:path";
+import { createHash } from "node:crypto";
+import { parse } from "./frontmatter.mjs";
+
+const MAX_TOK = 400, MIN_TOK = 40;
+const tok = (s) => Math.max(1, Math.round(s.length / 3.5));
+
+function* walk(dir) {
+  for (const e of readdirSync(dir, { withFileTypes: true })) {
+    const p = join(dir, e.name);
+    if (e.isDirectory()) yield* walk(p);
+    else if (e.name.endsWith(".md")) yield p;
+  }
+}
+
+export function chunk(body) {
+  const secs = [];
+  let cur = { title: "", lines: [] }, fence = false;
+  for (const line of body.split("\n")) {
+    if (/^```/.test(line)) fence = !fence;
+    const h = !fence && line.match(/^#{1,3} (.+)/);
+    if (h && cur.lines.join("").trim()) { secs.push(cur); cur = { title: "", lines: [] }; }
+    if (h && !cur.title) cur.title = h[1].trim();
+    cur.lines.push(line);
+  }
+  if (cur.lines.join("").trim()) secs.push(cur);
+
+  const out = [];
+  for (const s of secs) {
+    let buf = "";
+    for (const para of s.lines.join("\n").trim().split(/\n\s*\n/)) {
+      if (buf && tok(buf + para) > MAX_TOK) { out.push({ title: s.title, text: buf.trim() }); buf = ""; }
+      buf += para + "\n\n";
+    }
+    if (buf.trim()) out.push({ title: s.title, text: buf.trim() });
+  }
+  return out.reduce((acc, c) => {
+    const prev = acc.at(-1);
+    if (prev && tok(c.text) < MIN_TOK && tok(prev.text + c.text) <= MAX_TOK) prev.text += "\n" + c.text;
+    else acc.push(c);
+    return acc;
+  }, []);
+}
+
+export function readChunks(vault, include) {
+  const chunks = [];
+  for (const top of include) {
+    let files = [];
+    try { files = [...walk(join(vault, top))]; } catch { continue; } // pasta pode não existir
+    for (const file of files) {
+      const path = relative(vault, file).split(sep).join("/");
+      const { body, tags } = parse(readFileSync(file, "utf8").replace(/\r\n/g, "\n"));
+      chunk(body).forEach((c, i) => chunks.push({ path, i, tags, ...c }));
+    }
+  }
+  return chunks;
+}
+
+export const embedText = (c) => `title: ${c.path} > ${c.title || "none"} | text: ${c.text}`;
+
+export const chunkId = (c) => createHash("sha1").update(`${c.path}#${c.i}`).digest("hex").slice(0, 32);
+
+export function toRow(c, values) {
+  const parts = c.path.split("/");
+  return {
+    id: chunkId(c),
+    values,
+    metadata: {
+      path: c.path,
+      title: c.title,
+      folder: parts[0],
+      project: parts[0] === "projetos" && parts.length > 2 ? parts[1] : "-",
+      tag: c.tags[0] ?? "-",
+      text: c.text.slice(0, 6000),
+    },
+  };
+}

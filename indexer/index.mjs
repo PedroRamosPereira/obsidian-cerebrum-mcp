@@ -1,54 +1,14 @@
 // uso: node indexer/index.mjs <pasta-do-vault>   (Node 20+, sem dependências)
-import { readdirSync, readFileSync, writeFileSync } from "node:fs";
-import { join, relative, sep } from "node:path";
-import { createHash } from "node:crypto";
+import { writeFileSync } from "node:fs";
 import { execFileSync } from "node:child_process";
-import { parse } from "./frontmatter.mjs";
+import { embedText, readChunks, toRow } from "./lib.mjs";
 
 const VAULT = process.argv[2];
 const INDEX = "obsidian";
 const MODEL = "@cf/google/embeddinggemma-2";
 const INCLUDE = ["projetos", "estudos", "notas"]; // linkedin/ fica fora até você decidir
-const MAX_TOK = 400, MIN_TOK = 40, BATCH = 16;
+const BATCH = 16;
 const { CLOUDFLARE_ACCOUNT_ID: ACC, CLOUDFLARE_API_TOKEN: TOKEN } = process.env;
-const tok = (s) => Math.max(1, Math.round(s.length / 3.5));
-
-function* walk(dir) {
-  for (const e of readdirSync(dir, { withFileTypes: true })) {
-    const p = join(dir, e.name);
-    if (e.isDirectory()) yield* walk(p);
-    else if (e.name.endsWith(".md")) yield p;
-  }
-}
-
-function chunk(body) {
-  const secs = [];
-  let cur = { title: "", lines: [] }, fence = false;
-  for (const line of body.split("\n")) {
-    if (/^```/.test(line)) fence = !fence;
-    const h = !fence && line.match(/^#{1,3} (.+)/);
-    if (h && cur.lines.join("").trim()) { secs.push(cur); cur = { title: "", lines: [] }; }
-    if (h && !cur.title) cur.title = h[1].trim();
-    cur.lines.push(line);
-  }
-  if (cur.lines.join("").trim()) secs.push(cur);
-
-  const out = [];
-  for (const s of secs) {
-    let buf = "";
-    for (const para of s.lines.join("\n").trim().split(/\n\s*\n/)) {
-      if (buf && tok(buf + para) > MAX_TOK) { out.push({ title: s.title, text: buf.trim() }); buf = ""; }
-      buf += para + "\n\n";
-    }
-    if (buf.trim()) out.push({ title: s.title, text: buf.trim() });
-  }
-  return out.reduce((acc, c) => {
-    const prev = acc.at(-1);
-    if (prev && tok(c.text) < MIN_TOK && tok(prev.text + c.text) <= MAX_TOK) prev.text += "\n" + c.text;
-    else acc.push(c);
-    return acc;
-  }, []);
-}
 
 async function embed(texts) {
   const r = await fetch(`https://api.cloudflare.com/client/v4/accounts/${ACC}/ai/run/${MODEL}`, {
@@ -65,36 +25,13 @@ async function embed(texts) {
   return vecs;
 }
 
-const chunks = [];
-for (const top of INCLUDE) {
-  let files = [];
-  try { files = [...walk(join(VAULT, top))]; } catch { continue; } // pasta pode não existir
-  for (const file of files) {
-    const path = relative(VAULT, file).split(sep).join("/");
-    const { body, tags } = parse(readFileSync(file, "utf8").replace(/\r\n/g, "\n"));
-    chunk(body).forEach((c, i) => chunks.push({ path, i, tags, ...c }));
-  }
-}
+const chunks = readChunks(VAULT, INCLUDE);
 
 const rows = [];
 for (let i = 0; i < chunks.length; i += BATCH) {
   const batch = chunks.slice(i, i + BATCH);
-  const vecs = await embed(batch.map((c) => `title: ${c.path} > ${c.title || 'none'} | text: ${c.text}`));
-  batch.forEach((c, k) => {
-    const parts = c.path.split("/");
-    rows.push({
-      id: createHash("sha1").update(`${c.path}#${c.i}`).digest("hex").slice(0, 32),
-      values: vecs[k],
-      metadata: {
-        path: c.path,
-        title: c.title,
-        folder: parts[0],
-        project: parts[0] === "projetos" && parts.length > 2 ? parts[1] : "-",
-        tag: c.tags[0] ?? "-",
-        text: c.text.slice(0, 6000),
-      },
-    });
-  });
+  const vecs = await embed(batch.map(embedText));
+  batch.forEach((c, k) => rows.push(toRow(c, vecs[k])));
 }
 
 // trava contra clone vazio: sem isso a limpeza abaixo apagaria o índice inteiro

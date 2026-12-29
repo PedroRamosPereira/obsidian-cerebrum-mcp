@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { tmpdir } from "node:os";
-import { chunk, embedText, readChunks, toRow } from "./lib.mjs";
+import { chunk, chunkId, embedText, readChunks, toRow } from "./lib.mjs";
 
 const vault = (files) => {
   const dir = mkdtempSync(join(tmpdir(), "vault-"));
@@ -41,4 +41,16 @@ test("embedText e toRow montam o texto e os metadados do vetor", () => {
   assert.deepEqual(values, [1]);
   assert.deepEqual(metadata, { path: "projetos/x/n.md", title: "", folder: "projetos", project: "x", tag: "-", text: "corpo" });
   assert.equal(toRow({ ...c, path: "projetos/solta.md" }, []).metadata.project, "-");
+});
+
+test("chunkId depende de modelo, caminho, título, tags e texto, e não da posição", () => {
+  const c = { path: "notas/a.md", i: 0, title: "T", tags: ["x"], text: "corpo" };
+  const id = chunkId("m1", c);
+  assert.match(id, /^[0-9a-f]{32}$/);
+  assert.equal(chunkId("m1", { ...c, i: 5 }), id);
+  const others = [
+    chunkId("m2", c),
+    ...[{ path: "notas/b.md" }, { title: "U" }, { tags: ["y"] }, { text: "outro" }].map((d) => chunkId("m1", { ...c, ...d })),
+  ];
+  assert.equal(new Set([id, ...others]).size, 6);
 });

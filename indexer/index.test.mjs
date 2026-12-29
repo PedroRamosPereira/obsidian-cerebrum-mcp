@@ -66,3 +66,50 @@ test("pasta de INCLUDE ausente aborta com erro claro, antes de qualquer operaç�
   assert.deepEqual(r.log, []);
   assert.deepEqual(t.ids(), ["antigo"]);
 });
+
+test("só gera embeddings do que é novo e só apaga depois de gravar", () => {
+  const t = setup(["antigo"]);
+  assert.deepEqual(t.run().log, [["list-vectors", 1], ["embed", 3], ["upsert", 3], ["delete-vectors", 1]]);
+  assert.equal(t.ids().length, 3);
+
+  t.note("notas/n.md", "# notas\ntexto novo");
+  assert.deepEqual(t.run().log, [["list-vectors", 3], ["embed", 1], ["upsert", 1], ["delete-vectors", 1]]);
+  assert.equal(t.ids().length, 3);
+});
+
+test("sem nada novo não gera embeddings nem grava, mas ainda apaga o que sobrou", () => {
+  const t = setup();
+  t.note("notas/extra.md", "# extra\ntexto extra");
+  t.run();
+  const r = t.run();
+  assert.equal(r.status, 0, r.stderr);
+  assert.deepEqual(r.log, [["list-vectors", 4]]);
+
+  rmSync(join(t.dir, "vault/notas/extra.md"));
+  assert.deepEqual(t.run().log, [["list-vectors", 4], ["delete-vectors", 1]]);
+  assert.equal(t.ids().length, 3);
+});
+
+test("se a gravação falha, os vetores antigos continuam no índice", () => {
+  const t = setup(["antigo"]);
+  writeFileSync(join(t.dir, "falhar"), "");
+  const r = t.run();
+  assert.notEqual(r.status, 0);
+  assert.deepEqual(r.log, [["list-vectors", 1], ["embed", 3]]);
+  assert.deepEqual(t.ids(), ["antigo"]);
+});
+
+test("trechos idênticos na mesma nota viram um vetor só", () => {
+  const t = setup();
+  const sec = "# Igual\n" + "palavra ".repeat(60);
+  t.note("notas/dupla.md", `${sec}\n${sec}`);
+  assert.deepEqual(t.run().log, [["list-vectors", 0], ["embed", 4], ["upsert", 4]]);
+});
+
+test("vault sem nenhuma nota aborta sem tocar no índice", () => {
+  const t = setup(["antigo"]);
+  for (const top of ["projetos", "estudos", "notas"]) rmSync(join(t.dir, `vault/${top}/n.md`));
+  const r = t.run();
+  assert.notEqual(r.status, 0);
+  assert.deepEqual(r.log, []);
+});

@@ -33,3 +33,10 @@ test("corpo sai sem o frontmatter", () => {
 test("frontmatter vazio não engole o corpo até a próxima linha ---", () => {
   assert.deepEqual(parse("---\n---\n# T\n\n---\nfim\n"), { body: "# T\n\n---\nfim\n", tags: [] });
 });
+
+test("fechamento --- ignora linhas que apenas começam com --- e espaços à direita", () => {
+  assert.deepEqual(parse("---\nnote: ok\n----\ntags: [projeto]\n---\n# T\n"), { body: "# T\n", tags: ["projeto"] });
+  assert.deepEqual(parse("---\nnote: ok\n---texto\ntags: [projeto]\n---\n# T\n"), { body: "# T\n", tags: ["projeto"] });
+  assert.deepEqual(parse("---\ntags: [projeto]\n---   \n# T\n"), { body: "# T\n", tags: ["projeto"] });
+  assert.deepEqual(parse("---\ntags: [a]\n---"), { body: "", tags: ["a"] });
+});

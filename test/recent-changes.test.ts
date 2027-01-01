@@ -1,5 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { TOOL_ANNOTATIONS } from "../src/annotations.ts";
 import { okPath } from "../src/paths.ts";
 import { formatRecentChanges, isMcpCommit, normalizeSince, summarizeChanges } from "../src/recent-changes.ts";
 
@@ -61,4 +62,8 @@ test("summarizeChanges deduplica por nota mais recente, filtra pastas bloqueadas
   assert.equal(onlyProjetos[0].path, "projetos/cerebrum-mcp/log.md");
   assert.match(formatRecentChanges(onlyProjetos), /projetos\/cerebrum-mcp\/log\.md \| 2026-12-20T10:00:00Z \| mcp/);
   assert.equal(formatRecentChanges([]), "Nenhuma nota alterada no período.");
+});
+
+test("recent_changes é marcada como somente leitura", () => {
+  assert.deepEqual(TOOL_ANNOTATIONS.recent_changes, TOOL_ANNOTATIONS.get_note);
 });

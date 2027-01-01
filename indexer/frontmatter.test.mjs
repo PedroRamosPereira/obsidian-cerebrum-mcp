@@ -45,3 +45,8 @@ test("fechamento --- ignora linhas que apenas começam com --- e espaços à dir
   assert.deepEqual(parse("---\ntags: [projeto]\n---   \n# T\n"), { body: "# T\n", tags: ["projeto"] });
   assert.deepEqual(parse("---\ntags: [a]\n---"), { body: "", tags: ["a"] });
 });
+
+test("remove BOM UTF-8 antes de ler o frontmatter", () => {
+  assert.deepEqual(parse("\uFEFF---\ntags: [projeto]\n---\n# Titulo\n"), { body: "# Titulo\n", tags: ["projeto"] });
+  assert.deepEqual(parse("\uFEFFsem frontmatter"), { body: "sem frontmatter", tags: [] });
+});

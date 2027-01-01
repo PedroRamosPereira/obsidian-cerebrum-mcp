@@ -6,7 +6,7 @@ Remote [Model Context Protocol (MCP)](https://modelcontextprotocol.io/) server t
 
 ![obsidian-cerebrum-mcp architecture](./docs/assets/hero.svg)
 
-I built this for my own Obsidian vault (`obsidian-cerebrum`) so cloud clients and remote agents can read, search, and edit notes without keeping a local desktop plugin or VPS running. The whole implementation sits in about 400 lines of code, not counting tests and evaluation: 203 in the Cloudflare Worker (`src/`) and 195 in the Node.js indexer (`indexer/`).
+I built this for my own Obsidian vault (`obsidian-cerebrum`) so cloud clients and remote agents can read, search, and edit notes without keeping a local desktop plugin or VPS running. The whole implementation sits in about 800 lines of code, not counting tests and evaluation: 587 in the Cloudflare Worker (`src/`) and 200 in the Node.js indexer (`indexer/`).
 
 ## How it works
 
@@ -19,7 +19,7 @@ Requests hit `/mcp` on a Cloudflare Worker and follow one of two paths depending
 
 ## MCP tools
 
-The server registers six tools on `/mcp` using `@modelcontextprotocol/server`, Cloudflare's `agents` package (`createMcpHandler`), and `zod` input schemas:
+The server registers eight tools on `/mcp` using `@modelcontextprotocol/server`, Cloudflare's `agents` package (`createMcpHandler`), and `zod` input schemas:
 
 | Tool | Access | Backend | Parameters | Behavior |
 | :--- | :--- | :--- | :--- | :--- |
@@ -49,8 +49,13 @@ Each chunk ID is the first 32 hex characters of the SHA-256 of model, path, titl
 ```text
 obsidian-cerebrum-mcp/
 ├── src/
-│   ├── index.ts                  # Cloudflare Worker: Bearer auth, 6 MCP tools, GitHub + Vectorize calls
-│   └── paths.ts                  # okPath(): which paths can be read and written
+│   ├── index.ts                  # Cloudflare Worker: Bearer auth, 8 MCP tools, GitHub + Vectorize calls
+│   ├── annotations.ts            # Hints for each tool (read-only, destructive)
+│   ├── env.d.ts                  # Types for the optional cache variables
+│   ├── links.ts                  # get_links: wikilinks and backlinks, network-free
+│   ├── mcp-config.ts             # MCP 2026-07-28 cache lifetimes
+│   ├── paths.ts                  # okPath(): which paths can be read and written
+│   └── recent-changes.ts         # recent_changes: commit summary, network-free
 ├── indexer/
 │   ├── index.mjs                 # Lists IDs, embeds what is new, upserts, and cleans up the index
 │   ├── lib.mjs                   # Network-free functions: vault reader, chunker, IDs, and metadata
@@ -62,7 +67,7 @@ obsidian-cerebrum-mcp/
 │   ├── run.test.mjs              # Evaluation tests, with a fake Worker
 │   └── perguntas.json            # Evaluation questions (query -> expected note paths)
 ├── test/
-│   └── paths.test.ts             # okPath() tests
+│   └── *.test.ts                 # Worker tests: paths, annotations, cache, links, and recent changes
 ├── docs/assets/hero.svg          # Architecture diagram
 ├── .github/workflows/
 │   ├── indexar.yml               # Scheduled vault sync (cron: 17 */2 * * * and workflow_dispatch)

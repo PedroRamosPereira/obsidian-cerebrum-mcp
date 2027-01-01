@@ -6,7 +6,7 @@ Servidor [Model Context Protocol (MCP)](https://modelcontextprotocol.io/) remoto
 
 ![Arquitetura do obsidian-cerebrum-mcp](./docs/assets/hero.svg)
 
-Construí este projeto para o meu vault pessoal do Obsidian (`obsidian-cerebrum`), para que clientes em nuvem e agentes remotos consigam ler, buscar e editar notas sem depender de um plugin local aberto nem de uma VPS ligada o tempo todo. O código principal tem cerca de 400 linhas no total, sem contar testes e avaliação: 203 no Worker (`src/`) e 195 no indexador em Node.js (`indexer/`).
+Construí este projeto para o meu vault pessoal do Obsidian (`obsidian-cerebrum`), para que clientes em nuvem e agentes remotos consigam ler, buscar e editar notas sem depender de um plugin local aberto nem de uma VPS ligada o tempo todo. O código principal tem cerca de 800 linhas no total, sem contar testes e avaliação: 587 no Worker (`src/`) e 200 no indexador em Node.js (`indexer/`).
 
 ## Como funciona
 
@@ -19,7 +19,7 @@ A atualização do índice roda fora do caminho de requisição, em `.github/wor
 
 ## Ferramentas MCP
 
-O servidor registra seis ferramentas em `/mcp` usando `@modelcontextprotocol/server`, o pacote `agents` da Cloudflare (`createMcpHandler`) e schemas `zod`:
+O servidor registra oito ferramentas em `/mcp` usando `@modelcontextprotocol/server`, o pacote `agents` da Cloudflare (`createMcpHandler`) e schemas `zod`:
 
 | Ferramenta | Modo | Origem | Parâmetros | Comportamento |
 | :--- | :--- | :--- | :--- | :--- |
@@ -49,8 +49,13 @@ O ID de cada chunk são os 32 primeiros caracteres hexadecimais do SHA-256 de mo
 ```text
 obsidian-cerebrum-mcp/
 ├── src/
-│   ├── index.ts                  # Cloudflare Worker: auth Bearer, 6 ferramentas MCP, GitHub + Vectorize
-│   └── paths.ts                  # okPath(): quais caminhos podem ser lidos e escritos
+│   ├── index.ts                  # Cloudflare Worker: auth Bearer, 8 ferramentas MCP, GitHub + Vectorize
+│   ├── annotations.ts            # Dicas de cada ferramenta (somente leitura, destrutiva)
+│   ├── env.d.ts                  # Tipos das variáveis opcionais de cache
+│   ├── links.ts                  # get_links: wikilinks e backlinks, sem rede
+│   ├── mcp-config.ts             # Tempos de cache do MCP 2026-07-28
+│   ├── paths.ts                  # okPath(): quais caminhos podem ser lidos e escritos
+│   └── recent-changes.ts         # recent_changes: resumo dos commits, sem rede
 ├── indexer/
 │   ├── index.mjs                 # Lista IDs, gera embeddings do que é novo, grava e limpa o índice
 │   ├── lib.mjs                   # Funções sem rede: leitura do vault, chunker, IDs e metadados
@@ -62,7 +67,7 @@ obsidian-cerebrum-mcp/
 │   ├── run.test.mjs              # Testes da avaliação, com um Worker falso
 │   └── perguntas.json            # Perguntas da avaliação (pergunta -> caminhos esperados)
 ├── test/
-│   └── paths.test.ts             # Testes do okPath()
+│   └── *.test.ts                 # Testes do Worker: caminhos, anotações, cache, links e mudanças recentes
 ├── docs/assets/hero.svg          # Diagrama da arquitetura
 ├── .github/workflows/
 │   ├── indexar.yml               # Sincronização agendada do vault (cron: 17 */2 * * * e workflow_dispatch)

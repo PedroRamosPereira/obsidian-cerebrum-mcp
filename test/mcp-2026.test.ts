@@ -7,10 +7,13 @@ import {
   DEFAULT_LIST_TTL_MS,
   DEFAULT_READ_TTL_MS,
   DEFAULT_RESOURCE_LIST_TTL_MS,
-  FIXED_TOOL_ORDER,
   MCP_PROTOCOL_2026,
   parseTtlMs,
 } from "../src/mcp-config.ts";
+import { TOOL_ANNOTATIONS } from "../src/annotations.ts";
+
+// Sai da lista de ferramentas do projeto, para não precisar mudar quando entrar uma nova.
+const FIXED_TOOL_ORDER = Object.keys(TOOL_ANNOTATIONS);
 
 const META_2026 = {
   "io.modelcontextprotocol/protocolVersion": MCP_PROTOCOL_2026,

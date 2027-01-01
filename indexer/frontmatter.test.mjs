@@ -21,6 +21,11 @@ test("tags com aspas e lista de bloco sem indentação", () => {
   assert.deepEqual(parse('---\ntags:\n- "a"\n- \'b\'\n---\nx').tags, ["a", "b"]);
 });
 
+test("ignora comentários YAML em itens de tags e preserva # em aspas ou colado", () => {
+  const md = "---\ntags:\n  - projeto # principal\n  - \"a # b\" # ok\n  - 'c' # \"nota\"\n  - foo#bar\n  - # vazio\n---\n# T\n";
+  assert.deepEqual(parse(md).tags, ["projeto", "a # b", "c", "foo#bar"]);
+});
+
 test("sem tags ou sem frontmatter devolve lista vazia e corpo intacto", () => {
   assert.deepEqual(parse("---\nfoo: 1\n---\ncorpo").tags, []);
   assert.deepEqual(parse("sem frontmatter"), { body: "sem frontmatter", tags: [] });

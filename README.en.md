@@ -25,6 +25,7 @@ The server registers six tools on `/mcp` using `@modelcontextprotocol/server`, C
 | :--- | :--- | :--- | :--- | :--- |
 | `search_notes` | Read | Workers AI + Vectorize | `query`, `project?`, `folder?`, `tag?`, `top_k?` (1 to 20, default 8) | Semantic search with optional metadata filters; returns score, path, section title, and chunk text |
 | `get_note` | Read | GitHub Contents API | `path` | Fetches the live raw Markdown file from `GITHUB_REF` |
+| `get_links` | Read | GitHub Contents API + Git Trees API | `path`, `folder?` | Lists the wikilinks in a note and the notes that link to it; scans up to 40 notes per call for backlinks |
 | `list_notes` | Read | GitHub Git Trees API | `folder?` | Lists all `.md` blobs recursively, optionally scoped to a folder prefix |
 | `recent_changes` | Read | GitHub Commits API | `since`, `folder?`, `limit?` (1 to 20, default 15) | Lists notes changed since a date, looking at up to `limit` commits, and tells MCP changes from manual ones |
 | `create_note` | Write | GitHub Contents API | `path`, `content`, `message?` | Creates a new `.md` file on `main`; fails if the path already exists |

@@ -9,6 +9,7 @@ export const TOOL_ANNOTATIONS = {
   search_notes: { readOnlyHint: true, destructiveHint: false, idempotentHint: true },
   get_note: { readOnlyHint: true, destructiveHint: false, idempotentHint: true },
   list_notes: { readOnlyHint: true, destructiveHint: false, idempotentHint: true },
+  recent_changes: { readOnlyHint: true, destructiveHint: false, idempotentHint: true },
   create_note: { readOnlyHint: false, destructiveHint: false, idempotentHint: false },
   edit_note: { readOnlyHint: false, destructiveHint: true, idempotentHint: false },
   append_note: { readOnlyHint: false, destructiveHint: false, idempotentHint: false },

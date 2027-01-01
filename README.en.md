@@ -26,6 +26,7 @@ The server registers six tools on `/mcp` using `@modelcontextprotocol/server`, C
 | `search_notes` | Read | Workers AI + Vectorize | `query`, `project?`, `folder?`, `tag?`, `top_k?` (1 to 20, default 8) | Semantic search with optional metadata filters; returns score, path, section title, and chunk text |
 | `get_note` | Read | GitHub Contents API | `path` | Fetches the live raw Markdown file from `GITHUB_REF` |
 | `list_notes` | Read | GitHub Git Trees API | `folder?` | Lists all `.md` blobs recursively, optionally scoped to a folder prefix |
+| `recent_changes` | Read | GitHub Commits API | `since`, `folder?`, `limit?` (1 to 20, default 15) | Lists notes changed since a date, looking at up to `limit` commits, and tells MCP changes from manual ones |
 | `create_note` | Write | GitHub Contents API | `path`, `content`, `message?` | Creates a new `.md` file on `main`; fails if the path already exists |
 | `edit_note` | Write | GitHub Contents API | `path`, `old_text`, `new_text`, `message?` | Replaces `old_text` with `new_text` only when it matches once, locked by Git blob SHA |
 | `append_note` | Write | GitHub Contents API | `path`, `text`, `message?` | Appends text to the end of an existing note, locked by Git blob SHA |

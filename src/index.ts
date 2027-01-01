@@ -3,6 +3,7 @@ import { createMcpHandler } from "agents/mcp/server";
 import { env } from "cloudflare:workers";
 import { z } from "zod";
 import { okPath } from "./paths.js";
+import { TOOL_ANNOTATIONS } from "./annotations.js";
 import { extractWikilinks, findBacklinks, formatLinksResult, prioritizeCandidates, resolveWikilink } from "./links.js";
 
 const MODEL = "@cf/google/embeddinggemma-2";
@@ -50,6 +51,7 @@ function createServer() {
     {
       description:
         "Busca semântica no vault, em linguagem natural. Filtros opcionais: project (slug em projetos/), folder (projetos, estudos, notas) e tag (tipo da nota).",
+      annotations: TOOL_ANNOTATIONS.search_notes,
       inputSchema: {
         query: z.string(),
         project: z.string().optional(),
@@ -80,6 +82,7 @@ function createServer() {
     "get_note",
     {
       description: "Lê uma nota inteira, sempre atual, direto do GitHub. Exemplo de path: pasta/nota.md",
+      annotations: TOOL_ANNOTATIONS.get_note,
       inputSchema: { path: z.string() },
     },
     async ({ path }) => {
@@ -90,28 +93,11 @@ function createServer() {
   );
 
   server.registerTool(
-    "list_notes",
-    {
-      description: "Lista os arquivos .md do vault, opcionalmente dentro de uma pasta.",
-      inputSchema: { folder: z.string().optional() },
-    },
-    async ({ folder }) => {
-      const r = await gh(`git/trees/${env.GITHUB_REF}?recursive=1`, "application/vnd.github+json");
-      if (!r.ok) return { isError: true, ...text(`GitHub respondeu ${r.status}`) };
-      const { tree } = (await r.json()) as { tree: { path: string; type: string }[] };
-      const clean = folder?.replace(/^(\.?\/)+|\/+$/g, "");
-      const prefix = clean ? `${clean}/` : "";
-      return text(
-        tree.filter((t) => t.type === "blob" && t.path.endsWith(".md") && t.path.startsWith(prefix)).map((t) => t.path).join("\n"),
-      );
-    },
-  );
-
-  server.registerTool(
     "get_links",
     {
       description:
         "Devolve os wikilinks ([[...]]) de saída de uma nota e os backlinks (notas que citam esta nota). Opcional: informe `folder` para focar a busca de backlinks.",
+      annotations: TOOL_ANNOTATIONS.get_links,
       inputSchema: {
         path: z.string(),
         folder: z.string().optional(),
@@ -162,6 +148,25 @@ function createServer() {
     },
   );
 
+  server.registerTool(
+    "list_notes",
+    {
+      description: "Lista os arquivos .md do vault, opcionalmente dentro de uma pasta.",
+      annotations: TOOL_ANNOTATIONS.list_notes,
+      inputSchema: { folder: z.string().optional() },
+    },
+    async ({ folder }) => {
+      const r = await gh(`git/trees/${env.GITHUB_REF}?recursive=1`, "application/vnd.github+json");
+      if (!r.ok) return { isError: true, ...text(`GitHub respondeu ${r.status}`) };
+      const { tree } = (await r.json()) as { tree: { path: string; type: string }[] };
+      const clean = folder?.split("/").filter((seg) => seg && seg !== ".").join("/");
+      const prefix = clean ? `${clean}/` : "";
+      return text(
+        tree.filter((t) => t.type === "blob" && t.path.endsWith(".md") && t.path.startsWith(prefix)).map((t) => t.path).join("\n"),
+      );
+    },
+  );
+
   const msg = z.string().optional().describe("Mensagem do commit; opcional");
 
   server.registerTool(
@@ -169,6 +174,7 @@ function createServer() {
     {
       description:
         "Cria uma nota nova (.md) com commit direto na main. Falha se o arquivo já existir; para alterar uma nota existente use edit_note ou append_note. Siga as convenções do vault: nome kebab-case, frontmatter com tags e created.",
+      annotations: TOOL_ANNOTATIONS.create_note,
       inputSchema: { path: z.string(), content: z.string(), message: msg },
     },
     async ({ path, content, message }) => {
@@ -183,13 +189,15 @@ function createServer() {
     {
       description:
         "Altera uma nota existente trocando um trecho exato (old_text) por outro (new_text), com commit direto na main. old_text precisa aparecer exatamente uma vez; inclua contexto suficiente. Não reescreve a nota inteira.",
+      annotations: TOOL_ANNOTATIONS.edit_note,
       inputSchema: { path: z.string(), old_text: z.string().min(1), new_text: z.string(), message: msg },
     },
     async ({ path, old_text, new_text, message }) => {
       if (!okPath(path)) return fail(`Caminho não permitido: ${path}`);
       const cur = await current(path);
       if (!cur) return fail(`${path} não existe.`);
-      const n = cur.body.split(old_text).length - 1;
+      let n = 0; // conta também ocorrências sobrepostas, que split() pula
+      for (let i = cur.body.indexOf(old_text); i !== -1; i = cur.body.indexOf(old_text, i + 1)) n++;
       if (n !== 1) return fail(`old_text aparece ${n} vezes em ${path}; precisa aparecer exatamente 1.`);
       return commit(path, cur.body.replace(old_text, () => new_text), cur.sha, message ?? `edita ${path}`);
     },
@@ -199,13 +207,15 @@ function createServer() {
     "append_note",
     {
       description: "Acrescenta texto ao final de uma nota existente, com commit direto na main.",
+      annotations: TOOL_ANNOTATIONS.append_note,
       inputSchema: { path: z.string(), text: z.string().min(1), message: msg },
     },
     async ({ path, text: add, message }) => {
       if (!okPath(path)) return fail(`Caminho não permitido: ${path}`);
       const cur = await current(path);
       if (!cur) return fail(`${path} não existe.`);
-      return commit(path, cur.body.replace(/\n*$/, "\n") + add.replace(/^\n*/, "\n"), cur.sha, message ?? `acrescenta em ${path}`);
+      const next = cur.body ? cur.body.replace(/\n*$/, "\n") + add.replace(/^\n*/, "\n") : add;
+      return commit(path, next, cur.sha, message ?? `acrescenta em ${path}`);
     },
   );
 

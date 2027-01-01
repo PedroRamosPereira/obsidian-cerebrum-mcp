@@ -1,5 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { TOOL_ANNOTATIONS } from "../src/annotations.ts";
 import { extractWikilinks, findBacklinks, formatLinksResult, prioritizeCandidates, resolveWikilink } from "../src/links.ts";
 
 test("extractWikilinks extrai aliases, cabeçalhos e frontmatter e ignora código e embeds", () => {
@@ -65,4 +66,8 @@ test("prioritizeCandidates prioriza mesma pasta e sinaliza truncamento", () => {
     truncated: true,
   });
   assert.match(formatted, /varredura de backlinks limitada a 2 de 3/);
+});
+
+test("get_links é marcada como somente leitura", () => {
+  assert.deepEqual(TOOL_ANNOTATIONS.get_links, TOOL_ANNOTATIONS.get_note);
 });

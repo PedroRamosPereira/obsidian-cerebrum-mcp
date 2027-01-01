@@ -6,7 +6,7 @@ Remote [Model Context Protocol (MCP)](https://modelcontextprotocol.io/) server t
 
 ![obsidian-cerebrum-mcp architecture](./docs/assets/hero.svg)
 
-I built this for my own Obsidian vault (`obsidian-cerebrum`) so cloud clients and remote agents can read, search, and edit notes without keeping a local desktop plugin or VPS running. The whole implementation sits in about 340 lines of code, not counting tests and evaluation: 179 in the Cloudflare Worker (`src/`) and 165 in the Node.js indexer (`indexer/`).
+I built this for my own Obsidian vault (`obsidian-cerebrum`) so cloud clients and remote agents can read, search, and edit notes without keeping a local desktop plugin or VPS running. The whole implementation sits in about 400 lines of code, not counting tests and evaluation: 203 in the Cloudflare Worker (`src/`) and 195 in the Node.js indexer (`indexer/`).
 
 ## How it works
 
@@ -36,7 +36,7 @@ Authentication on `/mcp` checks `Authorization: Bearer <MCP_TOKEN>` with `crypto
 
 Write tools avoid full-file rewrites and silent overwrites. `okPath()` rejects anything that does not end in `.md`, starts with `/`, contains empty segments or `..`, or touches config directories (`.obsidian`, `.claude`, `.claudian`, `.agents`, `.git`, `.github`). Every path segment is encoded with `encodeURIComponent`, and file contents use UTF-8 safe base64 encoding so Portuguese accents and spaces round-trip properly. For updates, `edit_note` aborts unless `old_text` appears once in the note, and both `edit_note` and `append_note` send the current blob `sha` to `PUT /contents` so GitHub rejects concurrent edits with `409` or `422`.
 
-The indexer (`indexer/index.mjs`) uses only Node.js built-ins (`node:fs`, `node:path`, `node:crypto`, `node:child_process`, native `fetch`) and delegates Vectorize writes to `npx wrangler vectorize`. It walks `projetos/`, `estudos/`, and `notas/`, leaving `linkedin/` and other root folders out. If any of those three folders is missing from the checkout, the script aborts with an error before writing anything, so a renamed or missing folder cannot wipe its vectors. Markdown is split on `H1` to `H3` headings while tracking triple-backtick code fences so `#` comments inside code blocks do not break sections. Paragraphs are grouped into chunks of 40 to 400 estimated tokens (`chars / 3.5`), merging short trailing pieces into the previous chunk when they fit.
+The indexer (`indexer/index.mjs`) uses only Node.js built-ins (`node:fs`, `node:path`, `node:crypto`, `node:child_process`, native `fetch`) and delegates Vectorize writes to `npx wrangler vectorize`. It walks `projetos/`, `estudos/`, and `notas/`, leaving `linkedin/` and other root folders out. If any of those three folders is missing from the checkout, the script aborts with an error before writing anything, so a renamed or missing folder cannot wipe its vectors. Markdown is split on `H1` to `H3` headings while tracking backtick and `~~~` code fences so `#` comments inside code blocks do not break sections. Paragraphs are grouped into chunks of 40 to 400 estimated tokens (`chars / 3.5`), merging short trailing pieces into the previous chunk when they fit.
 
 Embeddings follow the asymmetric format expected by `embeddinggemma-2`: chunks are sent in batches of 16 as `title: {path} > {title} | text: {text}`, while queries run as `task: search result | query: {query}`. Before upserting, the indexer checks that the returned batch size matches the input and that vectors have 768 dimensions.
 

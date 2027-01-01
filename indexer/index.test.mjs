@@ -28,10 +28,14 @@ if (op === "list-vectors") {
 } else process.exit(2);
 fs.writeFileSync("ids.json", JSON.stringify([...ids]));
 `;
-const FETCH = `import { appendFileSync } from "node:fs";
+const FETCH = `import { appendFileSync, existsSync, readFileSync } from "node:fs";
 globalThis.fetch = async (_url, { body }) => {
   const { input } = JSON.parse(body);
   appendFileSync("log.ndjson", JSON.stringify(["embed", input.length]) + "\\n");
+  if (existsSync("resposta.json")) {
+    const { status, body } = JSON.parse(readFileSync("resposta.json", "utf8"));
+    return new Response(body, { status });
+  }
   return Response.json({ success: true, result: { data: input.map(() => ({ embedding: Array(768).fill(0) })) } });
 };`;
 
@@ -112,4 +116,24 @@ test("vault sem nenhuma nota aborta sem tocar no índice", () => {
   const r = t.run();
   assert.notEqual(r.status, 0);
   assert.deepEqual(r.log, []);
+});
+
+test("resposta ruim da API de embeddings aborta sem gravar nem apagar", () => {
+  const vec = (n) => ({ embedding: Array(n).fill(0) });
+  const ok = (data) => JSON.stringify({ success: true, result: { data } });
+  const cases = [
+    [502, "<html>fora do ar</html>", /Workers AI respondeu 502: <html>fora do ar/],
+    [200, ok([vec(768), vec(768), vec(3)]), /formato de embedding inesperado/], // só o último com dimensão errada
+    [200, ok([vec(768), vec(768), null]), /formato de embedding inesperado/],
+    [200, ok([vec(768)]), /formato de embedding inesperado/],
+  ];
+  for (const [status, body, error] of cases) {
+    const t = setup(["antigo"]);
+    writeFileSync(join(t.dir, "resposta.json"), JSON.stringify({ status, body }));
+    const r = t.run();
+    assert.notEqual(r.status, 0);
+    assert.match(r.stderr, error);
+    assert.deepEqual(r.log, [["list-vectors", 1], ["embed", 3]]);
+    assert.deepEqual(t.ids(), ["antigo"]);
+  }
 });

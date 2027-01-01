@@ -11,15 +11,36 @@ function* walk(dir) {
   for (const e of readdirSync(dir, { withFileTypes: true })) {
     const p = join(dir, e.name);
     if (e.isDirectory()) yield* walk(p);
-    else if (e.name.endsWith(".md")) yield p;
+    else if (e.isFile() && e.name.endsWith(".md")) yield p;
   }
+}
+
+// Devolve a marca da cerca de código ainda aberta depois desta linha, ou "" fora de bloco.
+// ``` ou ~~~; só fecha com o mesmo caractere, no mesmo tamanho ou maior, sem texto depois
+function nextFence(fence, line) {
+  const [, mark, rest] = line.match(/^(`{3,}|~{3,})(.*)/) ?? [];
+  if (mark && !fence) return mark[0] === "~" || !rest.includes("`") ? mark : "";
+  return mark?.startsWith(fence) && !rest.trim() ? "" : fence;
+}
+
+// Linha em branco separa parágrafos, menos dentro de bloco de código.
+function paragraphs(lines) {
+  const paras = [];
+  let cur = [], fence = "";
+  for (const line of lines) {
+    fence = nextFence(fence, line);
+    if (fence || line.trim()) cur.push(line);
+    else if (cur.length) { paras.push(cur.join("\n")); cur = []; }
+  }
+  if (cur.length) paras.push(cur.join("\n"));
+  return paras;
 }
 
 export function chunk(body) {
   const secs = [];
-  let cur = { title: "", lines: [] }, fence = false;
+  let cur = { title: "", lines: [] }, fence = "";
   for (const line of body.split("\n")) {
-    if (/^```/.test(line)) fence = !fence;
+    fence = nextFence(fence, line);
     const h = !fence && line.match(/^#{1,3} (.+)/);
     if (h && cur.lines.join("").trim()) { secs.push(cur); cur = { title: "", lines: [] }; }
     if (h && !cur.title) cur.title = h[1].trim();
@@ -30,7 +51,7 @@ export function chunk(body) {
   const out = [];
   for (const s of secs) {
     let buf = "";
-    for (const para of s.lines.join("\n").trim().split(/\n\s*\n/)) {
+    for (const para of paragraphs(s.lines)) {
       if (buf && tok(buf + para) > MAX_TOK) { out.push({ title: s.title, text: buf.trim() }); buf = ""; }
       buf += para + "\n\n";
     }
@@ -38,7 +59,7 @@ export function chunk(body) {
   }
   return out.reduce((acc, c) => {
     const prev = acc.at(-1);
-    if (prev && tok(c.text) < MIN_TOK && tok(prev.text + c.text) <= MAX_TOK) prev.text += "\n" + c.text;
+    if (prev && tok(c.text) < MIN_TOK && tok(prev.text + c.text) <= MAX_TOK) prev.text += "\n\n" + c.text;
     else acc.push(c);
     return acc;
   }, []);
@@ -66,18 +87,26 @@ export const embedText = (c) => `title: ${c.path} > ${c.title || "none"} | text:
 export const chunkId = (model, c) =>
   createHash("sha256").update(JSON.stringify([model, c.path, c.title, c.tags, c.text])).digest("hex").slice(0, 32);
 
+// Vectorize limita metadados a 10 KiB (10.240 bytes) por vetor; evita corte em UTF-8 e escape JSON.
+function fitText(meta, text, maxBytes = 10240) {
+  const chars = Array.from(text).slice(0, 6000);
+  let lo = 0, hi = chars.length;
+  while (lo < hi) {
+    const mid = Math.ceil((lo + hi) / 2);
+    if (Buffer.byteLength(JSON.stringify({ ...meta, text: chars.slice(0, mid).join("") }), "utf8") <= maxBytes) lo = mid;
+    else hi = mid - 1;
+  }
+  return chars.slice(0, lo).join("");
+}
+
 export function toRow(id, c, values) {
   const parts = c.path.split("/");
-  return {
-    id,
-    values,
-    metadata: {
-      path: c.path,
-      title: c.title,
-      folder: parts[0],
-      project: parts[0] === "projetos" && parts.length > 2 ? parts[1] : "-",
-      tag: c.tags[0] ?? "-",
-      text: c.text.slice(0, 6000),
-    },
+  const meta = {
+    path: c.path,
+    title: c.title,
+    folder: parts[0],
+    project: parts[0] === "projetos" && parts.length > 2 ? parts[1] : "-",
+    tag: c.tags[0] ?? "-",
   };
+  return { id, values, metadata: { ...meta, text: fitText(meta, c.text) } };
 }

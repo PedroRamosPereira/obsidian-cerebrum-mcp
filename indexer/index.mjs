@@ -23,9 +23,12 @@ function* walk(dir) {
 
 function chunk(body) {
   const secs = [];
-  let cur = { title: "", lines: [] }, fence = false;
+  let cur = { title: "", lines: [] }, fence = ""; // marca que abriu a cerca de código
   for (const line of body.split("\n")) {
-    if (/^```/.test(line)) fence = !fence;
+    // ``` ou ~~~; só fecha com o mesmo caractere, no mesmo tamanho ou maior, sem texto depois
+    const [, mark, rest] = line.match(/^(`{3,}|~{3,})(.*)/) ?? [];
+    if (mark && !fence) { if (mark[0] === "~" || !rest.includes("`")) fence = mark; }
+    else if (mark?.startsWith(fence) && !rest.trim()) fence = "";
     const h = !fence && line.match(/^#{1,3} (.+)/);
     if (h && cur.lines.join("").trim()) { secs.push(cur); cur = { title: "", lines: [] }; }
     if (h && !cur.title) cur.title = h[1].trim();

@@ -1,9 +1,11 @@
 declare namespace Cloudflare {
   interface Env {
-    ALLOWED_READ_FOLDERS?: string;
+    MCP_CACHE_TTL_MS?: string;
+    MCP_READ_TTL_MS?: string;
   }
 }
 
 interface Env {
-  ALLOWED_READ_FOLDERS?: string;
+  MCP_CACHE_TTL_MS?: string;
+  MCP_READ_TTL_MS?: string;
 }

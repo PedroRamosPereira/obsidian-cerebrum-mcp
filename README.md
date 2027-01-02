@@ -6,7 +6,7 @@ Servidor [Model Context Protocol (MCP)](https://modelcontextprotocol.io/) remoto
 
 ![Arquitetura do obsidian-cerebrum-mcp](./docs/assets/hero.svg)
 
-Construí este projeto para o meu vault pessoal do Obsidian (`obsidian-cerebrum`), para que clientes em nuvem e agentes remotos consigam ler, buscar e editar notas sem depender de um plugin local aberto nem de uma VPS ligada o tempo todo. O código principal tem cerca de 1.000 linhas no total, sem contar testes e avaliação: 791 no Worker (`src/`) e 204 no indexador em Node.js (`indexer/`).
+Construí este projeto para o meu vault pessoal do Obsidian (`obsidian-cerebrum`), para que clientes em nuvem e agentes remotos consigam ler, buscar e editar notas sem depender de um plugin local aberto nem de uma VPS ligada o tempo todo. O código principal tem cerca de 1.050 linhas no total, sem contar testes e avaliação: 865 no Worker (`src/`) e 204 no indexador em Node.js (`indexer/`).
 
 ## Como funciona
 
@@ -43,6 +43,8 @@ A autenticação em `/mcp` valida `Authorization: Bearer <MCP_TOKEN>` usando `cr
 
 As ferramentas de escrita evitam reescrever arquivos inteiros e previnem sobrescrita silenciosa. A função `okPath()` bloqueia caminhos que não terminam em `.md`, começam com `/`, contêm `\`, têm segmentos vazios ou `..`, ou passam, em qualquer nível, por pastas de configuração (`.obsidian`, `.claude`, `.claudian`, `.agents`, `.git`, `.github`). Cada segmento do caminho passa por `encodeURIComponent`, e o conteúdo usa conversão base64 compatível com UTF-8 para lidar com espaços e acentos em português. A variável opcional `ALLOWED_READ_FOLDERS` limita ainda de quais pastas `get_note` e `get_links` podem ler o conteúdo; sem ela, ou com `*`, vale só `okPath()`. Em atualizações, `edit_note` aborta se `old_text` não aparecer exatamente uma vez no arquivo, e tanto `edit_note` quanto `append_note` enviam o `sha` atual do blob no `PUT /contents` para que o GitHub recuse edições concorrentes com `409` ou `422`.
 
+Com `ENABLE_RERANK` ligado, `search_notes` busca 20 trechos no Vectorize, envia a pergunta e os trechos (até 2.000 caracteres cada) ao `@cf/baai/bge-reranker-base` e devolve os `top_k` melhores. O score mostrado passa a ser o do reranker, que não é comparável com a similaridade de cosseno. Se a chamada falhar, a ordem do Vectorize é mantida e o erro vai para o log do Worker. Cada busca passa a fazer duas chamadas ao Workers AI.
+
 O indexador (`indexer/index.mjs`) usa apenas módulos nativos do Node.js (`node:fs`, `node:path`, `node:crypto`, `node:child_process` e `fetch`) e delega as operações no Vectorize para `npx wrangler vectorize`. Ele percorre `projetos/`, `estudos/` e `notas/`, deixando `linkedin/` e outras pastas da raiz de fora, e pula as mesmas pastas de configuração que `okPath()` bloqueia, em qualquer nível. Se uma dessas três pastas não existir no checkout, o script aborta com erro antes de qualquer gravação, para que uma pasta renomeada ou ausente não apague os vetores dela. O corte do Markdown respeita títulos de `H1` a `H3` e acompanha blocos de código cercados por crases ou `~~~` para que comentários com `#` dentro de código não quebrem seções. Os parágrafos são agrupados entre 40 e 400 tokens estimados (`caracteres / 3.5`), juntando trechos curtos ao bloco anterior quando cabem no limite.
 
 Os embeddings seguem o formato assimétrico esperado pelo `embeddinggemma-2`: os chunks são enviados em lotes de 16 como `title: {path} > {title} | text: {text}`, enquanto as consultas usam `task: search result | query: {query}`. Antes de gravar, o script confere se o tamanho do lote retornado bate com a entrada e se cada vetor tem 768 dimensões.
@@ -61,6 +63,7 @@ obsidian-cerebrum-mcp/
 │   ├── mcp-config.ts             # Tempos de cache do MCP 2026-07-28
 │   ├── paths.ts                  # okPath() e okReadPath(): quais caminhos podem ser lidos e escritos
 │   ├── recent-changes.ts         # recent_changes: resumo dos commits, sem rede
+│   ├── rerank.ts                 # search_notes: reordenação opcional, sem rede
 │   └── resources-prompts.ts      # Recursos cerebrum:// e prompts, sem rede
 ├── indexer/
 │   ├── index.mjs                 # Lista IDs, gera embeddings do que é novo, grava e limpa o índice
@@ -73,7 +76,7 @@ obsidian-cerebrum-mcp/
 │   ├── run.test.mjs              # Testes da avaliação, com um Worker falso
 │   └── perguntas.json            # Perguntas da avaliação (pergunta -> caminhos esperados)
 ├── test/
-│   └── *.test.ts                 # Testes do Worker: caminhos, anotações, cache, links, mudanças recentes, recursos e prompts
+│   └── *.test.ts                 # Testes do Worker: caminhos, anotações, cache, links, mudanças recentes, recursos, prompts e busca
 ├── docs/assets/hero.svg          # Diagrama da arquitetura
 ├── .github/workflows/
 │   ├── indexar.yml               # Sincronização agendada do vault (cron: 17 */2 * * * e workflow_dispatch)
@@ -104,6 +107,7 @@ Variáveis opcionais do Worker, também em `wrangler.jsonc`:
 | Variável | Valor no repositório | Efeito |
 | :--- | :--- | :--- |
 | `ALLOWED_READ_FOLDERS` | `projetos,estudos,notas` | Pastas de onde `get_note`, `get_links` e os recursos podem ler conteúdo |
+| `ENABLE_RERANK` | `false` | Com `true`, `search_notes` busca 20 trechos e o `bge-reranker-base` refaz a ordem |
 
 ```bash
 # Validar tipos do Worker

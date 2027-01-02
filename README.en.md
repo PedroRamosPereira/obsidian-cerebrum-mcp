@@ -6,7 +6,7 @@ Remote [Model Context Protocol (MCP)](https://modelcontextprotocol.io/) server t
 
 ![obsidian-cerebrum-mcp architecture](./docs/assets/hero.svg)
 
-I built this for my own Obsidian vault (`obsidian-cerebrum`) so cloud clients and remote agents can read, search, and edit notes without keeping a local desktop plugin or VPS running. The whole implementation sits in about 1,000 lines of code, not counting tests and evaluation: 791 in the Cloudflare Worker (`src/`) and 204 in the Node.js indexer (`indexer/`).
+I built this for my own Obsidian vault (`obsidian-cerebrum`) so cloud clients and remote agents can read, search, and edit notes without keeping a local desktop plugin or VPS running. The whole implementation sits in about 1,050 lines of code, not counting tests and evaluation: 865 in the Cloudflare Worker (`src/`) and 204 in the Node.js indexer (`indexer/`).
 
 ## How it works
 
@@ -43,6 +43,8 @@ Authentication on `/mcp` checks `Authorization: Bearer <MCP_TOKEN>` with `crypto
 
 Write tools avoid full-file rewrites and silent overwrites. `okPath()` rejects anything that does not end in `.md`, starts with `/`, contains `\`, contains empty segments or `..`, or goes through config directories at any level (`.obsidian`, `.claude`, `.claudian`, `.agents`, `.git`, `.github`). Every path segment is encoded with `encodeURIComponent`, and file contents use UTF-8 safe base64 encoding so Portuguese accents and spaces round-trip properly. The optional `ALLOWED_READ_FOLDERS` variable further limits which folders `get_note` and `get_links` can read content from; without it, or with `*`, only `okPath()` applies. For updates, `edit_note` aborts unless `old_text` appears once in the note, and both `edit_note` and `append_note` send the current blob `sha` to `PUT /contents` so GitHub rejects concurrent edits with `409` or `422`.
 
+With `ENABLE_RERANK` on, `search_notes` fetches 20 chunks from Vectorize, sends the question and the chunks (up to 2,000 characters each) to `@cf/baai/bge-reranker-base`, and returns the best `top_k`. The score shown is then the reranker score, which cannot be compared with cosine similarity. If the call fails, the Vectorize order is kept and the error goes to the Worker log. Each search then makes two Workers AI calls.
+
 The indexer (`indexer/index.mjs`) uses only Node.js built-ins (`node:fs`, `node:path`, `node:crypto`, `node:child_process`, native `fetch`) and delegates Vectorize writes to `npx wrangler vectorize`. It walks `projetos/`, `estudos/`, and `notas/`, leaving `linkedin/` and other root folders out, and skips the same config directories `okPath()` blocks, at any level. If any of those three folders is missing from the checkout, the script aborts with an error before writing anything, so a renamed or missing folder cannot wipe its vectors. Markdown is split on `H1` to `H3` headings while tracking backtick and `~~~` code fences so `#` comments inside code blocks do not break sections. Paragraphs are grouped into chunks of 40 to 400 estimated tokens (`chars / 3.5`), merging short trailing pieces into the previous chunk when they fit.
 
 Embeddings follow the asymmetric format expected by `embeddinggemma-2`: chunks are sent in batches of 16 as `title: {path} > {title} | text: {text}`, while queries run as `task: search result | query: {query}`. Before upserting, the indexer checks that the returned batch size matches the input and that vectors have 768 dimensions.
@@ -61,6 +63,7 @@ obsidian-cerebrum-mcp/
 │   ├── mcp-config.ts             # MCP 2026-07-28 cache lifetimes
 │   ├── paths.ts                  # okPath() and okReadPath(): which paths can be read and written
 │   ├── recent-changes.ts         # recent_changes: commit summary, network-free
+│   ├── rerank.ts                 # search_notes: optional reranking, no network
 │   └── resources-prompts.ts      # cerebrum:// resources and prompts, network-free
 ├── indexer/
 │   ├── index.mjs                 # Lists IDs, embeds what is new, upserts, and cleans up the index
@@ -73,7 +76,7 @@ obsidian-cerebrum-mcp/
 │   ├── run.test.mjs              # Evaluation tests, with a fake Worker
 │   └── perguntas.json            # Evaluation questions (query -> expected note paths)
 ├── test/
-│   └── *.test.ts                 # Worker tests: paths, annotations, cache, links, recent changes, resources, and prompts
+│   └── *.test.ts                 # Worker tests: paths, annotations, cache, links, recent changes, resources, prompts, and search
 ├── docs/assets/hero.svg          # Architecture diagram
 ├── .github/workflows/
 │   ├── indexar.yml               # Scheduled vault sync (cron: 17 */2 * * * and workflow_dispatch)
@@ -104,6 +107,7 @@ Optional Worker variables, also in `wrangler.jsonc`:
 | Variable | Value in this repo | Effect |
 | :--- | :--- | :--- |
 | `ALLOWED_READ_FOLDERS` | `projetos,estudos,notas` | Folders `get_note`, `get_links`, and resources can read content from |
+| `ENABLE_RERANK` | `false` | With `true`, `search_notes` fetches 20 chunks and `bge-reranker-base` reorders them |
 
 ```bash
 # Type-check the Worker

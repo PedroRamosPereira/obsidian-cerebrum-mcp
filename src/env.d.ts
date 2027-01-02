@@ -10,6 +10,7 @@ declare namespace Cloudflare {
     MCP_TOKEN_RO?: string;
     INDEX_DISPATCH_REPO?: string;
     INDEX_DISPATCH_TOKEN?: string;
+    TAG_METADATA_SLOTS?: string;
   }
 }
 
@@ -24,4 +25,5 @@ interface Env {
   MCP_TOKEN_RO?: string;
   INDEX_DISPATCH_REPO?: string;
   INDEX_DISPATCH_TOKEN?: string;
+  TAG_METADATA_SLOTS?: string;
 }

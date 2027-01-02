@@ -1,7 +1,7 @@
 // uso: node --test indexer/
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { parse } from "./frontmatter.mjs";
+import { parse, tagMetadata } from "./frontmatter.mjs";
 
 test("tags em linha: tags: [a, b]", () => {
   assert.deepEqual(parse("---\ntags: [projeto, choose-mcp]\n---\n# T\n").tags, ["projeto", "choose-mcp"]);
@@ -49,4 +49,14 @@ test("fechamento --- ignora linhas que apenas começam com --- e espaços à dir
 test("remove BOM UTF-8 antes de ler o frontmatter", () => {
   assert.deepEqual(parse("\uFEFF---\ntags: [projeto]\n---\n# Titulo\n"), { body: "# Titulo\n", tags: ["projeto"] });
   assert.deepEqual(parse("\uFEFFsem frontmatter"), { body: "sem frontmatter", tags: [] });
+});
+
+test("tagMetadata guarda todas as tags sem duplicatas e preenche tag, tag2 e tag3", () => {
+  assert.deepEqual(tagMetadata(["nota-projeto", "cerebrum-mcp", "mcp", "extra", "mcp"]), {
+    tag: "nota-projeto",
+    tag2: "cerebrum-mcp",
+    tag3: "mcp",
+    tags: "nota-projeto,cerebrum-mcp,mcp,extra",
+  });
+  assert.deepEqual(tagMetadata([]), { tag: "-", tag2: "-", tag3: "-", tags: "-" });
 });

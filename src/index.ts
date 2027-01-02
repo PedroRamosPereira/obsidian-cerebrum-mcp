@@ -10,6 +10,7 @@ import { buildDispatchRequest } from "./dispatch.js";
 import { applyRerank, buildRerankContexts, isRerankEnabled, RERANK_MODEL, type RerankResponse } from "./rerank.js";
 import { registerVaultPrompts, registerVaultResources } from "./resources-prompts.js";
 import { buildCacheHints } from "./mcp-config.js";
+import { hasTag, mergeTagMatches, parseTagSlots } from "./tags.js";
 import { TOOL_ANNOTATIONS } from "./annotations.js";
 import { extractWikilinks, findBacklinks, formatLinksResult, prioritizeCandidates, resolveWikilink } from "./links.js";
 
@@ -83,7 +84,7 @@ function createServer(readOnly = false) {
     "search_notes",
     {
       description:
-        "Busca semântica no vault, em linguagem natural. Filtros opcionais: project (slug em projetos/), folder (projetos, estudos, notas) e tag (tipo da nota).",
+        "Busca semântica no vault, em linguagem natural. Filtros opcionais: project (slug em projetos/), folder (projetos, estudos, notas) e tag (uma das três primeiras tags da nota).",
       annotations: TOOL_ANNOTATIONS.search_notes,
       inputSchema: {
         query: z.string(),
@@ -99,15 +100,32 @@ function createServer(readOnly = false) {
       const useBoost = isBoostEnabled(env.ENABLE_BOOST);
       const emb: any = await env.AI.run(MODEL as any, { input: [`task: search result | query: ${query}`] });
       const filter = Object.fromEntries(
-        Object.entries({ project, folder, tag }).filter(([, v]) => v),
+        Object.entries({ project, folder }).filter(([, v]) => v),
       ) as Record<string, string>;
-      const res = await env.VECTORIZE.query(emb.data[0].embedding ?? emb.data[0], {
-        topK: useRerank || useBoost ? CANDIDATES : limit,
-        returnMetadata: "all",
-        ...(Object.keys(filter).length ? { filter } : {}),
-      });
+      const wanted = useRerank || useBoost ? CANDIDATES : limit;
+      const search = async (topK: number, extra: Record<string, string> = {}) => {
+        const f = { ...filter, ...extra };
+        const res = await env.VECTORIZE.query(emb.data[0].embedding ?? emb.data[0], {
+          topK,
+          returnMetadata: "all",
+          ...(Object.keys(f).length ? { filter: f } : {}),
+        });
+        return res.matches;
+      };
 
-      let matches = res.matches;
+      let matches: VectorizeMatch[];
+      if (!tag) matches = await search(wanted);
+      else {
+        // o filtro do Vectorize compara um campo por vez: uma consulta para cada posição de tag
+        const slots = parseTagSlots(env.TAG_METADATA_SLOTS);
+        const lists = await Promise.all(
+          slots
+            ? slots.map((slot) => search(wanted, { [slot]: tag }))
+            : [search(wanted, { tag }), search(50).then((all) => all.filter((m) => hasTag(m.metadata, tag)))],
+        );
+        matches = mergeTagMatches(lists, wanted);
+      }
+
       if (useRerank && matches.length > 1) {
         try {
           const ranked = (await env.AI.run(RERANK_MODEL as any, {

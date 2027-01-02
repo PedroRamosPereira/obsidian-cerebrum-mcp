@@ -6,7 +6,7 @@ Remote [Model Context Protocol (MCP)](https://modelcontextprotocol.io/) server t
 
 ![obsidian-cerebrum-mcp architecture](./docs/assets/hero.svg)
 
-I built this for my own Obsidian vault (`obsidian-cerebrum`) so cloud clients and remote agents can read, search, and edit notes without keeping a local desktop plugin or VPS running. The whole implementation sits in about 1,400 lines of code, not counting tests and evaluation: 1,030 in the Cloudflare Worker (`src/`) and 392 in the Node.js indexer (`indexer/`).
+I built this for my own Obsidian vault (`obsidian-cerebrum`) so cloud clients and remote agents can read, search, and edit notes without keeping a local desktop plugin or VPS running. The whole implementation sits in about 1,500 lines of code, not counting tests and evaluation: 1,077 in the Cloudflare Worker (`src/`) and 405 in the Node.js indexer (`indexer/`).
 
 ## How it works
 
@@ -49,13 +49,15 @@ With `ENABLE_BOOST` on, `search_notes` adds a folder bonus and a note date bonus
 
 To update the index right after a push to the vault, copy `docs/vault-dispatch.yml` to the vault repository and add the `INDEXER_DISPATCH_PAT` secret there, a fine-grained token with `Contents: Read and write` on this repository only. Notes written by the Worker are commits to the vault too, so they take the same path. If you would rather not touch the vault, set `INDEX_DISPATCH_REPO`: the Worker then sends the event after each write, with the `INDEX_DISPATCH_TOKEN` secret or, without it, with `GH_TOKEN`. Using both only repeats the request. Action runs are queued, one at a time.
 
+The indexer stores the first three tags in `tag`, `tag2`, and `tag3`, and all of them in `tags`. With the `tag` filter, `search_notes` runs one Vectorize query for each field in `TAG_METADATA_SLOTS` and merges the results. Each field needs a metadata index created **before** the vectors are written. Without the variable, it uses the `tag` index and looks for the other tags among the 50 chunks closest to the query.
+
 The indexer (`indexer/index.mjs`) uses only Node.js built-ins (`node:fs`, `node:path`, `node:crypto`, `node:child_process`, native `fetch`) and delegates Vectorize writes to `npx wrangler vectorize`. It walks `projetos/`, `estudos/`, and `notas/`, leaving `linkedin/` and other root folders out, and skips the same config directories `okPath()` blocks, at any level. If any of those three folders is missing from the checkout, the script aborts with an error before writing anything, so a renamed or missing folder cannot wipe its vectors. Markdown is split on `H1` to `H3` headings while tracking backtick and `~~~` code fences so `#` comments inside code blocks do not break sections. Paragraphs are grouped into chunks of 40 to 400 estimated tokens (`chars / 3.5`), merging short trailing pieces into the previous chunk when they fit.
 
 Embeddings follow the asymmetric format expected by `embeddinggemma-2`: chunks are sent in batches of 16 as `title: {path} > {title} | text: {text}`, while queries run as `task: search result | query: {query}`. Before upserting, the indexer checks that the returned batch size matches the input and that vectors have 768 dimensions.
 
 To test whether frontmatter fields help search, `EMBED_FRONTMATTER_MODE` (or `--frontmatter-mode`) changes only the text that becomes the embedding. The default, `off`, keeps the format above. `real` adds the note's `aliases`, `projeto`, and all its tags; `placebo` adds the fields of another note, picked with `EMBED_PLACEBO_SEED` (default `42`), to separate the effect of the content from the effect of having more text. The chunk returned by search does not change. **Warning:** `real` and `placebo` rebuild every vector of notes with those fields in the `obsidian` index, the same one the Worker uses, and the next scheduled run, in `off`, rebuilds them again.
 
-Each chunk ID is the first 32 hex characters of the SHA-256 of model, path, title, tags, and text, plus the frontmatter context when it is on. Changing any of them produces a new ID, and unchanged chunks keep theirs. The script lists the IDs in the index with `wrangler vectorize list-vectors`, embeds only the missing ones, upserts `vectors.ndjson`, and only then deletes the old ones in batches of 100. If embedding or uploading fails, nothing is deleted. With nothing new, it skips the embeddings API and the upsert, but still removes leftovers from deleted notes. If zero chunks are produced (for example, after a broken checkout), it throws before touching Vectorize.
+Each chunk ID is the first 32 hex characters of the SHA-256 of format version, model, path, title, tags, and text, plus the frontmatter context when it is on. Changing any of them produces a new ID, and unchanged chunks keep theirs. The script lists the IDs in the index with `wrangler vectorize list-vectors`, embeds only the missing ones, upserts `vectors.ndjson`, and only then deletes the old ones in batches of 100. If embedding or uploading fails, nothing is deleted. With nothing new, it skips the embeddings API and the upsert, but still removes leftovers from deleted notes. If zero chunks are produced (for example, after a broken checkout), it throws before touching Vectorize.
 
 ## Repository layout
 
@@ -73,7 +75,8 @@ obsidian-cerebrum-mcp/
 │   ├── paths.ts                  # okPath() and okReadPath(): which paths can be read and written
 │   ├── recent-changes.ts         # recent_changes: commit summary, network-free
 │   ├── rerank.ts                 # search_notes: optional reranking, no network
-│   └── resources-prompts.ts      # cerebrum:// resources and prompts, network-free
+│   ├── resources-prompts.ts      # cerebrum:// resources and prompts, network-free
+│   └── tags.ts                   # search_notes: filter by any of the indexed tags, no network
 ├── indexer/
 │   ├── index.mjs                 # Lists IDs, embeds what is new, upserts, and cleans up the index
 │   ├── lib.mjs                   # Network-free functions: vault reader, chunker, IDs, and metadata
@@ -105,7 +108,7 @@ obsidian-cerebrum-mcp/
 This repository is tuned for a single personal vault and accepts a few trade-offs:
 
 - Search results are eventually consistent. New or edited notes show up immediately in `get_note` and `list_notes`, while `search_notes` picks them up after the next scheduled Action run (every two hours), a manual trigger, or a few minutes after the push if the vault has the workflow from `docs/vault-dispatch.yml`.
-- The frontmatter parser (`indexer/frontmatter.mjs`) reads inline single-line `tags: [a, b]` and YAML block lists (`tags:` followed by `- a`), but the indexer stores only the first tag in `metadata.tag`.
+- The frontmatter parser (`indexer/frontmatter.mjs`) reads inline single-line `tags: [a, b]` and YAML block lists (`tags:` followed by `- a`). The search `tag` filter only sees the first three tags of a note.
 - The indexer writes each run's new vectors into a single `vectors.ndjson` file. More than roughly 5,000 new chunks at once would need batched upload files.
 - Write tools commit directly to `main`, relying on Git history for review and rollback. `okPath()` limits `get_note`, `get_links`, and the write tools to `.md` notes outside the config directories, and `ALLOWED_READ_FOLDERS` limits only content reads. Write tools ignore that list, `recent_changes` shows paths outside it, and `list_notes` applies no filter at all and lists every `.md` in the `GITHUB_REF` tree.
 - `eval/perguntas.json` holds a single sample question, so the output of `npm run eval` says nothing about search quality yet. The script asks `search_notes` for 20 chunks, the tool's maximum, and counts distinct notes: an expected note missing from them scores zero in MRR.
@@ -124,6 +127,7 @@ Optional Worker variables, also in `wrangler.jsonc`:
 | `BOOST_FOLDER_WEIGHTS` | not set (`projetos:0.05,estudos:0.02,notas:0.01`) | Bonus of each folder; only used with `ENABLE_BOOST` |
 | `BOOST_RECENCY_WEIGHT` | not set (`0.05`) | Maximum bonus of a note changed today; decays with a 30-day constant |
 | `INDEX_DISPATCH_REPO` | not set | Repository (`owner/name`) whose indexing Action the Worker notifies after writing a note; not needed with the vault workflow |
+| `TAG_METADATA_SLOTS` | `tag,tag2,tag3` | Tag fields with a Vectorize metadata index, used by the `tag` filter |
 
 ```bash
 # Type-check the Worker
@@ -137,6 +141,11 @@ npx wrangler secret put MCP_TOKEN_RO
 
 # Deploy to Cloudflare Workers
 npm run deploy
+
+# Create the metadata indexes for the filters (once, before the first indexing run)
+for field in project folder tag tag2 tag3; do
+  npx wrangler vectorize create-metadata-index obsidian --property-name=$field --type=string
+done
 
 # Run the indexer locally against a vault checkout
 CLOUDFLARE_ACCOUNT_ID=... CLOUDFLARE_API_TOKEN=... node indexer/index.mjs /path/to/vault

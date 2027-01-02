@@ -6,7 +6,7 @@ Servidor [Model Context Protocol (MCP)](https://modelcontextprotocol.io/) remoto
 
 ![Arquitetura do obsidian-cerebrum-mcp](./docs/assets/hero.svg)
 
-Construí este projeto para o meu vault pessoal do Obsidian (`obsidian-cerebrum`), para que clientes em nuvem e agentes remotos consigam ler, buscar e editar notas sem depender de um plugin local aberto nem de uma VPS ligada o tempo todo. O código principal tem cerca de 1.400 linhas no total, sem contar testes e avaliação: 1.030 no Worker (`src/`) e 392 no indexador em Node.js (`indexer/`).
+Construí este projeto para o meu vault pessoal do Obsidian (`obsidian-cerebrum`), para que clientes em nuvem e agentes remotos consigam ler, buscar e editar notas sem depender de um plugin local aberto nem de uma VPS ligada o tempo todo. O código principal tem cerca de 1.500 linhas no total, sem contar testes e avaliação: 1.077 no Worker (`src/`) e 405 no indexador em Node.js (`indexer/`).
 
 ## Como funciona
 
@@ -49,13 +49,15 @@ Com `ENABLE_BOOST` ligado, `search_notes` soma ao score um bônus da pasta e out
 
 Para o índice atualizar logo depois de um push no vault, copie `docs/vault-dispatch.yml` para o repositório do vault e cadastre lá o secret `INDEXER_DISPATCH_PAT`, um token fine-grained com `Contents: Read and write` só neste repositório. Notas gravadas pelo Worker também são commits no vault e passam pelo mesmo caminho. Quem preferir não mexer no vault pode definir `INDEX_DISPATCH_REPO`: o Worker então envia o evento depois de cada gravação, com o secret `INDEX_DISPATCH_TOKEN` ou, na falta dele, com `GH_TOKEN`. Usar os dois juntos só repete o pedido. As execuções da Action entram em fila, uma por vez.
 
+O indexador grava as três primeiras tags em `tag`, `tag2` e `tag3`, e todas em `tags`. Com o filtro `tag`, `search_notes` faz uma consulta ao Vectorize para cada campo de `TAG_METADATA_SLOTS` e junta os resultados. Cada campo precisa de um índice de metadados criado **antes** de os vetores serem gravados. Sem a variável, ele usa o índice de `tag` e procura as outras tags entre os 50 trechos mais próximos da consulta.
+
 O indexador (`indexer/index.mjs`) usa apenas módulos nativos do Node.js (`node:fs`, `node:path`, `node:crypto`, `node:child_process` e `fetch`) e delega as operações no Vectorize para `npx wrangler vectorize`. Ele percorre `projetos/`, `estudos/` e `notas/`, deixando `linkedin/` e outras pastas da raiz de fora, e pula as mesmas pastas de configuração que `okPath()` bloqueia, em qualquer nível. Se uma dessas três pastas não existir no checkout, o script aborta com erro antes de qualquer gravação, para que uma pasta renomeada ou ausente não apague os vetores dela. O corte do Markdown respeita títulos de `H1` a `H3` e acompanha blocos de código cercados por crases ou `~~~` para que comentários com `#` dentro de código não quebrem seções. Os parágrafos são agrupados entre 40 e 400 tokens estimados (`caracteres / 3.5`), juntando trechos curtos ao bloco anterior quando cabem no limite.
 
 Os embeddings seguem o formato assimétrico esperado pelo `embeddinggemma-2`: os chunks são enviados em lotes de 16 como `title: {path} > {title} | text: {text}`, enquanto as consultas usam `task: search result | query: {query}`. Antes de gravar, o script confere se o tamanho do lote retornado bate com a entrada e se cada vetor tem 768 dimensões.
 
 Para testar se os campos do frontmatter ajudam a busca, `EMBED_FRONTMATTER_MODE` (ou `--frontmatter-mode`) muda só o texto que vira embedding. O padrão `off` mantém o formato acima. `real` acrescenta `aliases`, `projeto` e todas as tags da nota; `placebo` acrescenta os campos de outra nota, sorteada com `EMBED_PLACEBO_SEED` (padrão `42`), para separar o efeito do conteúdo do efeito de ter mais texto. O trecho devolvido na busca não muda. **Atenção:** `real` e `placebo` refazem todos os vetores de notas com esses campos no índice `obsidian`, o mesmo que o Worker usa, e a próxima execução agendada, em `off`, refaz tudo de novo.
 
-O ID de cada chunk são os 32 primeiros caracteres hexadecimais do SHA-256 de modelo, caminho, título, tags e texto, mais o contexto do frontmatter quando ele está ligado. Qualquer mudança em um deles gera um ID novo, e o que não mudou mantém o seu. O script lista os IDs do índice com `wrangler vectorize list-vectors`, gera embeddings só dos que faltam, grava `vectors.ndjson` e só então apaga os antigos, em lotes de 100. Se a geração ou o envio falhar, nada é apagado. Sem nada novo, ele não chama a API de embeddings nem grava, mas ainda remove o que sobrou de notas apagadas. Se nenhum chunk for gerado (por exemplo, em um checkout vazio), aborta antes de tocar no índice.
+O ID de cada chunk são os 32 primeiros caracteres hexadecimais do SHA-256 de versão do formato, modelo, caminho, título, tags e texto, mais o contexto do frontmatter quando ele está ligado. Qualquer mudança em um deles gera um ID novo, e o que não mudou mantém o seu. O script lista os IDs do índice com `wrangler vectorize list-vectors`, gera embeddings só dos que faltam, grava `vectors.ndjson` e só então apaga os antigos, em lotes de 100. Se a geração ou o envio falhar, nada é apagado. Sem nada novo, ele não chama a API de embeddings nem grava, mas ainda remove o que sobrou de notas apagadas. Se nenhum chunk for gerado (por exemplo, em um checkout vazio), aborta antes de tocar no índice.
 
 ## Estrutura do repositório
 
@@ -73,7 +75,8 @@ obsidian-cerebrum-mcp/
 │   ├── paths.ts                  # okPath() e okReadPath(): quais caminhos podem ser lidos e escritos
 │   ├── recent-changes.ts         # recent_changes: resumo dos commits, sem rede
 │   ├── rerank.ts                 # search_notes: reordenação opcional, sem rede
-│   └── resources-prompts.ts      # Recursos cerebrum:// e prompts, sem rede
+│   ├── resources-prompts.ts      # Recursos cerebrum:// e prompts, sem rede
+│   └── tags.ts                   # search_notes: filtro por qualquer uma das tags indexadas, sem rede
 ├── indexer/
 │   ├── index.mjs                 # Lista IDs, gera embeddings do que é novo, grava e limpa o índice
 │   ├── lib.mjs                   # Funções sem rede: leitura do vault, chunker, IDs e metadados
@@ -105,7 +108,7 @@ obsidian-cerebrum-mcp/
 O repositório foi feito para um único vault pessoal e aceita algumas limitações:
 
 - O índice de busca tem consistência eventual. Notas criadas ou editadas aparecem na hora em `get_note` e `list_notes`, mas só entram em `search_notes` na próxima execução da Action (a cada duas horas), em um disparo manual ou poucos minutos depois do push, se o vault tiver o workflow de `docs/vault-dispatch.yml`.
-- O parser de frontmatter (`indexer/frontmatter.mjs`) lê `tags: [a, b]` em uma linha e listas YAML em bloco (`tags:` seguido de `- a`), mas o indexador grava só a primeira tag em `metadata.tag`.
+- O parser de frontmatter (`indexer/frontmatter.mjs`) lê `tags: [a, b]` em uma linha e listas YAML em bloco (`tags:` seguido de `- a`). O filtro `tag` da busca só enxerga as três primeiras tags da nota.
 - Os vetores novos de cada execução vão em um único `vectors.ndjson`. Se houver mais de cerca de 5.000 chunks novos de uma vez, será preciso dividir o envio em vários arquivos.
 - As ferramentas de escrita fazem commit direto na `main`, usando o histórico do Git como registro e reversão. `okPath()` restringe `get_note`, `get_links` e as escritas a notas `.md` fora das pastas de configuração, e `ALLOWED_READ_FOLDERS` restringe só a leitura de conteúdo. As escritas não usam essa lista, `recent_changes` mostra caminhos fora dela, e `list_notes` não aplica filtro nenhum e lista todos os `.md` da árvore de `GITHUB_REF`.
 - `eval/perguntas.json` tem apenas uma pergunta de exemplo, então o resultado de `npm run eval` ainda não diz nada sobre a qualidade da busca. O script pede 20 trechos ao `search_notes`, o máximo da ferramenta, e conta notas distintas: uma nota esperada que não apareça neles vale zero no MRR.
@@ -124,6 +127,7 @@ Variáveis opcionais do Worker, também em `wrangler.jsonc`:
 | `BOOST_FOLDER_WEIGHTS` | ausente (`projetos:0.05,estudos:0.02,notas:0.01`) | Bônus de cada pasta; só vale com `ENABLE_BOOST` |
 | `BOOST_RECENCY_WEIGHT` | ausente (`0.05`) | Bônus máximo de uma nota alterada hoje; cai com uma constante de 30 dias |
 | `INDEX_DISPATCH_REPO` | ausente | Repositório (`dono/nome`) cuja Action de indexação o Worker avisa depois de gravar uma nota; desnecessário com o workflow do vault |
+| `TAG_METADATA_SLOTS` | `tag,tag2,tag3` | Campos de tag com índice de metadados no Vectorize, usados pelo filtro `tag` |
 
 ```bash
 # Validar tipos do Worker
@@ -137,6 +141,11 @@ npx wrangler secret put MCP_TOKEN_RO
 
 # Publicar no Cloudflare Workers
 npm run deploy
+
+# Criar os índices de metadados dos filtros (uma vez, antes da primeira indexação)
+for campo in project folder tag tag2 tag3; do
+  npx wrangler vectorize create-metadata-index obsidian --property-name=$campo --type=string
+done
 
 # Rodar o indexador localmente contra um checkout do vault
 CLOUDFLARE_ACCOUNT_ID=... CLOUDFLARE_API_TOKEN=... node indexer/index.mjs /caminho/do/vault

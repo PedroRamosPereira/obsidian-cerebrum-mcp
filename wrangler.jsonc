@@ -15,12 +15,20 @@
 			"remote": true
 		}
 	],
+	"d1_databases": [
+		{
+			"binding": "DB",
+			"database_name": "cerebrum-fts",
+			"database_id": "9094c4f4-48d2-41b3-8590-d3b025d88263"
+		}
+	],
 	"vars": {
 		"GITHUB_REPO": "PedroRamosPereira/obsidian-cerebrum",
 		"GITHUB_REF": "main",
 		"GITHUB_API": "https://api.github.com",
 		"ALLOWED_READ_FOLDERS": "projetos,estudos,notas",
 		"TAG_METADATA_SLOTS": "tag,tag2,tag3",
+		"ENABLE_HYBRID": "false",
 		"ENABLE_RERANK": "false",
 		"ENABLE_BOOST": "false"
 	}

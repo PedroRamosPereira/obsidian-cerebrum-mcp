@@ -1,5 +1,5 @@
 -- Tabela de chunks para busca lexical FTS5 no Cloudflare D1 (busca híbrida com Vectorize + RRF).
--- Aplicar com: npx wrangler d1 execute <nome-do-banco> --remote --file=migrations/0001_chunks_fts.sql
+-- Aplicar com: npx wrangler d1 migrations apply cerebrum-fts --remote
 
 CREATE TABLE IF NOT EXISTS chunks (
   id TEXT PRIMARY KEY,
@@ -8,6 +8,8 @@ CREATE TABLE IF NOT EXISTS chunks (
   folder TEXT NOT NULL,
   project TEXT NOT NULL,
   tag TEXT NOT NULL,
+  tags TEXT NOT NULL,              -- todas as tags, com vírgula nas pontas: ,a,b,
+  updated_at INTEGER NOT NULL,     -- segundos Unix; 0 quando não há data
   text TEXT NOT NULL
 );
 

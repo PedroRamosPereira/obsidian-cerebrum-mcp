@@ -11,6 +11,8 @@ declare namespace Cloudflare {
     INDEX_DISPATCH_REPO?: string;
     INDEX_DISPATCH_TOKEN?: string;
     TAG_METADATA_SLOTS?: string;
+    DB?: D1Database;
+    ENABLE_HYBRID?: string;
   }
 }
 
@@ -26,4 +28,6 @@ interface Env {
   INDEX_DISPATCH_REPO?: string;
   INDEX_DISPATCH_TOKEN?: string;
   TAG_METADATA_SLOTS?: string;
+  DB?: D1Database;
+  ENABLE_HYBRID?: string;
 }

@@ -2,6 +2,7 @@
 import { writeFileSync } from "node:fs";
 import { execFileSync } from "node:child_process";
 import { parseFrontmatterMode } from "./embed-context.mjs";
+import { buildFtsSql } from "./fts-export.mjs";
 import { chunkId, embedText, readChunks, toRow } from "./lib.mjs";
 
 const args = process.argv.slice(2);
@@ -13,7 +14,7 @@ const INDEX = "obsidian";
 const MODEL = "@cf/google/embeddinggemma-2";
 const INCLUDE = ["projetos", "estudos", "notas"]; // linkedin/ fica fora até você decidir
 const BATCH = 16;
-const { CLOUDFLARE_ACCOUNT_ID: ACC, CLOUDFLARE_API_TOKEN: TOKEN } = process.env;
+const { CLOUDFLARE_ACCOUNT_ID: ACC, CLOUDFLARE_API_TOKEN: TOKEN, D1_DATABASE } = process.env;
 
 const vectorize = (op, args, opts) => execFileSync("npx", ["wrangler", "vectorize", op, INDEX, ...args], opts);
 
@@ -72,5 +73,20 @@ if (rows.length) {
 // só depois de gravar: se algo acima falhar, os vetores antigos continuam respondendo à busca
 for (let i = 0; i < stale.length; i += 100)
   vectorize("delete-vectors", ["--ids", ...stale.slice(i, i + 100)], { stdio: "inherit" });
+
+// Opcional, e por último: uma falha no D1 não atrapalha o índice do Vectorize.
+// Compara com o que o D1 já tem, então a primeira execução grava tudo e uma falha é recuperada na seguinte.
+if (D1_DATABASE) {
+  const d1 = (args, opts) => execFileSync("npx", ["wrangler", "d1", "execute", D1_DATABASE, "--remote", "--yes", ...args], opts);
+  const [{ results }] = JSON.parse(d1(["--json", "--command=SELECT id FROM chunks"], { encoding: "utf8", maxBuffer: 64 * 1024 * 1024 }));
+  const saved = new Set(results.map((r) => r.id));
+  const missing = [...chunks].filter(([id]) => !saved.has(id)).map(([id, c]) => toRow(id, c));
+  const gone = [...saved].filter((id) => !chunks.has(id));
+  if (missing.length || gone.length) {
+    writeFileSync("chunks.sql", buildFtsSql(missing, gone));
+    d1(["--file=chunks.sql"], { stdio: "inherit" });
+  }
+  console.log(`D1: ${missing.length} chunks gravados, ${gone.length} removidos`);
+}
 
 console.log(`${rows.length} chunks novos gravados, ${chunks.size - rows.length} sem mudança, ${stale.length} removidos (frontmatter: ${MODE})`);

@@ -7,6 +7,7 @@ import { okPath, okReadPath, parseAllowedFolders } from "./paths.js";
 import { authenticate, READ_ONLY_ERROR } from "./auth.js";
 import { applyBoost, isBoostEnabled, parseFolderWeights } from "./boost.js";
 import { buildDispatchRequest } from "./dispatch.js";
+import { fuseRrf, isHybridEnabled, searchFts, type HybridCandidate } from "./hybrid.js";
 import { applyRerank, buildRerankContexts, isRerankEnabled, RERANK_MODEL, type RerankResponse } from "./rerank.js";
 import { registerVaultPrompts, registerVaultResources } from "./resources-prompts.js";
 import { buildCacheHints } from "./mcp-config.js";
@@ -15,7 +16,7 @@ import { TOOL_ANNOTATIONS } from "./annotations.js";
 import { extractWikilinks, findBacklinks, formatLinksResult, prioritizeCandidates, resolveWikilink } from "./links.js";
 
 const MODEL = "@cf/google/embeddinggemma-2";
-const CANDIDATES = 20; // quantos trechos buscar quando algo reordena depois (rerank, boost); é também o máximo de top_k
+const CANDIDATES = 20; // quantos trechos buscar quando algo reordena depois (híbrida, rerank, boost); é também o máximo de top_k
 const text = (t: string) => ({ content: [{ type: "text" as const, text: t }] });
 
 const gh = (path: string, accept: string, init: RequestInit = {}) =>
@@ -96,13 +97,14 @@ function createServer(readOnly = false) {
     },
     async ({ query, project, folder, tag, top_k }) => {
       const limit = top_k ?? 8;
+      const useHybrid = isHybridEnabled(env.ENABLE_HYBRID, Boolean(env.DB));
       const useRerank = isRerankEnabled(env.ENABLE_RERANK);
       const useBoost = isBoostEnabled(env.ENABLE_BOOST);
       const emb: any = await env.AI.run(MODEL as any, { input: [`task: search result | query: ${query}`] });
       const filter = Object.fromEntries(
         Object.entries({ project, folder }).filter(([, v]) => v),
       ) as Record<string, string>;
-      const wanted = useRerank || useBoost ? CANDIDATES : limit;
+      const wanted = useHybrid || useRerank || useBoost ? CANDIDATES : limit;
       const search = async (topK: number, extra: Record<string, string> = {}) => {
         const f = { ...filter, ...extra };
         const res = await env.VECTORIZE.query(emb.data[0].embedding ?? emb.data[0], {
@@ -113,7 +115,9 @@ function createServer(readOnly = false) {
         return res.matches;
       };
 
-      let matches: VectorizeMatch[];
+      const ftsPromise = useHybrid ? searchFts(env.DB, query, { project, folder, tag }, wanted) : Promise.resolve([]);
+
+      let matches: HybridCandidate[];
       if (!tag) matches = await search(wanted);
       else {
         // o filtro do Vectorize compara um campo por vez: uma consulta para cada posição de tag
@@ -126,6 +130,9 @@ function createServer(readOnly = false) {
         matches = mergeTagMatches(lists, wanted);
       }
 
+      const ftsMatches = await ftsPromise;
+      if (ftsMatches.length) matches = fuseRrf(matches, ftsMatches, { topK: wanted });
+
       if (useRerank && matches.length > 1) {
         try {
           const ranked = (await env.AI.run(RERANK_MODEL as any, {
@@ -135,7 +142,7 @@ function createServer(readOnly = false) {
           } as any)) as RerankResponse;
           matches = applyRerank(matches, ranked, matches.length);
         } catch (e) {
-          console.error("rerank falhou, mantendo a ordem do Vectorize:", e);
+          console.error("rerank falhou, mantendo a ordem da busca:", e);
         }
       }
 

@@ -6,7 +6,7 @@ Servidor [Model Context Protocol (MCP)](https://modelcontextprotocol.io/) remoto
 
 ![Arquitetura do obsidian-cerebrum-mcp](./docs/assets/hero.svg)
 
-Construí este projeto para o meu vault pessoal do Obsidian (`obsidian-cerebrum`), para que clientes em nuvem e agentes remotos consigam ler, buscar e editar notas sem depender de um plugin local aberto nem de uma VPS ligada o tempo todo. O código principal tem cerca de 1.500 linhas no total, sem contar testes e avaliação: 1.077 no Worker (`src/`) e 405 no indexador em Node.js (`indexer/`).
+Construí este projeto para o meu vault pessoal do Obsidian (`obsidian-cerebrum`), para que clientes em nuvem e agentes remotos consigam ler, buscar e editar notas sem depender de um plugin local aberto nem de uma VPS ligada o tempo todo. O código principal tem cerca de 1.600 linhas no total, sem contar testes e avaliação: 1.184 no Worker (`src/`) e 436 no indexador em Node.js (`indexer/`).
 
 ## Como funciona
 
@@ -51,6 +51,8 @@ Para o índice atualizar logo depois de um push no vault, copie `docs/vault-disp
 
 O indexador grava as três primeiras tags em `tag`, `tag2` e `tag3`, e todas em `tags`. Com o filtro `tag`, `search_notes` faz uma consulta ao Vectorize para cada campo de `TAG_METADATA_SLOTS` e junta os resultados. Cada campo precisa de um índice de metadados criado **antes** de os vetores serem gravados. Sem a variável, ele usa o índice de `tag` e procura as outras tags entre os 50 trechos mais próximos da consulta.
 
+Com `ENABLE_HYBRID` ligado, `search_notes` também procura as palavras da pergunta numa tabela FTS5 do D1 (binding `DB`), sem diferenciar acentos nem maiúsculas, e junta as duas listas de 20 trechos pela posição de cada um (RRF). O score mostrado vai de 0 a 1 e mede essa posição, não a similaridade. Os outros passos opcionais vêm depois. Se o D1 falhar, a busca segue só com o Vectorize. Para encher a tabela, crie a variável `D1_DATABASE` (`cerebrum-fts`) no repositório do GitHub: no fim de cada execução, o indexador compara os IDs e grava só a diferença. O `CLOUDFLARE_API_TOKEN` da Action precisa então de permissão de edição no D1. O banco guarda o texto dos trechos.
+
 O indexador (`indexer/index.mjs`) usa apenas módulos nativos do Node.js (`node:fs`, `node:path`, `node:crypto`, `node:child_process` e `fetch`) e delega as operações no Vectorize para `npx wrangler vectorize`. Ele percorre `projetos/`, `estudos/` e `notas/`, deixando `linkedin/` e outras pastas da raiz de fora, e pula as mesmas pastas de configuração que `okPath()` bloqueia, em qualquer nível. Se uma dessas três pastas não existir no checkout, o script aborta com erro antes de qualquer gravação, para que uma pasta renomeada ou ausente não apague os vetores dela. O corte do Markdown respeita títulos de `H1` a `H3` e acompanha blocos de código cercados por crases ou `~~~` para que comentários com `#` dentro de código não quebrem seções. Os parágrafos são agrupados entre 40 e 400 tokens estimados (`caracteres / 3.5`), juntando trechos curtos ao bloco anterior quando cabem no limite.
 
 Os embeddings seguem o formato assimétrico esperado pelo `embeddinggemma-2`: os chunks são enviados em lotes de 16 como `title: {path} > {title} | text: {text}`, enquanto as consultas usam `task: search result | query: {query}`. Antes de gravar, o script confere se o tamanho do lote retornado bate com a entrada e se cada vetor tem 768 dimensões.
@@ -70,6 +72,7 @@ obsidian-cerebrum-mcp/
 │   ├── boost.ts                  # search_notes: bônus opcional por pasta e data, sem rede
 │   ├── dispatch.ts               # Pedido de indexação depois de gravar uma nota, sem rede
 │   ├── env.d.ts                  # Tipos das variáveis opcionais
+│   ├── hybrid.ts                 # search_notes: busca por palavras no D1 e junção com o Vectorize
 │   ├── links.ts                  # get_links: wikilinks e backlinks, sem rede
 │   ├── mcp-config.ts             # Tempos de cache do MCP 2026-07-28
 │   ├── paths.ts                  # okPath() e okReadPath(): quais caminhos podem ser lidos e escritos
@@ -81,6 +84,7 @@ obsidian-cerebrum-mcp/
 │   ├── index.mjs                 # Lista IDs, gera embeddings do que é novo, grava e limpa o índice
 │   ├── lib.mjs                   # Funções sem rede: leitura do vault, chunker, IDs e metadados
 │   ├── frontmatter.mjs           # Parser de tags do frontmatter
+│   ├── fts-export.mjs            # SQL que sincroniza os trechos com o D1 (busca por palavras)
 │   ├── dates.mjs                 # Data de cada nota: último commit, frontmatter ou arquivo
 │   ├── embed-context.mjs         # Campos do frontmatter no texto do embedding (off, real, placebo)
 │   └── *.test.mjs                # Testes do indexador, com índice e embeddings falsos
@@ -91,12 +95,13 @@ obsidian-cerebrum-mcp/
 │   └── perguntas.json            # Perguntas da avaliação (pergunta -> caminhos esperados)
 ├── test/
 │   └── *.test.ts                 # Testes do Worker: caminhos, anotações, cache, links, mudanças recentes, recursos, prompts e busca
+├── migrations/0001_chunks_fts.sql # Tabela e índice de palavras (FTS5) do D1
 ├── docs/assets/hero.svg          # Diagrama da arquitetura
 ├── docs/vault-dispatch.yml       # Workflow opcional para o repositório do vault: avisa o indexador a cada push
 ├── .github/workflows/
 │   ├── indexar.yml               # Sincronização agendada do vault (cron: 17 */2 * * *, workflow_dispatch e repository_dispatch)
 │   └── testes.yml                # Typecheck e testes em PRs e em push na master
-├── wrangler.jsonc                # Bindings do Worker (AI, Vectorize "obsidian", variáveis do repo)
+├── wrangler.jsonc                # Bindings do Worker (AI, Vectorize "obsidian", D1 "cerebrum-fts", variáveis do repo)
 ├── worker-configuration.d.ts     # Tipos dos bindings, gerados pelo wrangler
 ├── package.json                  # Dependências e scripts (deploy, typecheck, test, eval)
 ├── tsconfig.json                 # TypeScript strict (ES2022, resolução bundler)
@@ -128,6 +133,7 @@ Variáveis opcionais do Worker, também em `wrangler.jsonc`:
 | `BOOST_RECENCY_WEIGHT` | ausente (`0.05`) | Bônus máximo de uma nota alterada hoje; cai com uma constante de 30 dias |
 | `INDEX_DISPATCH_REPO` | ausente | Repositório (`dono/nome`) cuja Action de indexação o Worker avisa depois de gravar uma nota; desnecessário com o workflow do vault |
 | `TAG_METADATA_SLOTS` | `tag,tag2,tag3` | Campos de tag com índice de metadados no Vectorize, usados pelo filtro `tag` |
+| `ENABLE_HYBRID` | `false` | Com `true`, `search_notes` junta a busca por palavras do D1 com a do Vectorize |
 
 ```bash
 # Validar tipos do Worker
@@ -146,6 +152,9 @@ npm run deploy
 for campo in project folder tag tag2 tag3; do
   npx wrangler vectorize create-metadata-index obsidian --property-name=$campo --type=string
 done
+
+# Criar a tabela da busca por palavras no D1 (uma vez, antes de ligar ENABLE_HYBRID)
+npx wrangler d1 migrations apply cerebrum-fts --remote
 
 # Rodar o indexador localmente contra um checkout do vault
 CLOUDFLARE_ACCOUNT_ID=... CLOUDFLARE_API_TOKEN=... node indexer/index.mjs /caminho/do/vault

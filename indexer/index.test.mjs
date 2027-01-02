@@ -13,6 +13,17 @@ const INDEXER = join(dirname(fileURLToPath(import.meta.url)), "index.mjs");
 const NPX = `#!/usr/bin/env node
 const fs = require("node:fs");
 const [, , , , op, , ...args] = process.argv;
+if (process.argv[3] === "d1") {
+  const db = new Set(JSON.parse(fs.readFileSync("d1.json", "utf8")));
+  const file = args.find((a) => a.startsWith("--file="))?.slice(7);
+  fs.appendFileSync("log.ndjson", JSON.stringify([file ? "d1-file" : "d1-select", db.size]) + "\\n");
+  if (!file) { console.log(JSON.stringify([{ results: [...db].map((id) => ({ id })), success: true }])); process.exit(0); }
+  const sql = fs.readFileSync(file, "utf8");
+  for (const [, id] of sql.matchAll(/^DELETE FROM chunks WHERE id = '(.*?)';/gm)) db.delete(id);
+  for (const [, id] of sql.matchAll(/^INSERT INTO chunks .*? VALUES \\('(.*?)'/gm)) db.add(id);
+  fs.writeFileSync("d1.json", JSON.stringify([...db]));
+  process.exit(0);
+}
 const ids = new Set(JSON.parse(fs.readFileSync("ids.json", "utf8")));
 const log = (n) => fs.appendFileSync("log.ndjson", JSON.stringify([op, n]) + "\\n");
 if (op === "list-vectors") {
@@ -50,10 +61,10 @@ function setup(ids = []) {
     writeFileSync(join(dir, "vault", path), body);
   };
   for (const top of ["projetos", "estudos", "notas"]) note(`${top}/n.md`, `# ${top}\ntexto de ${top}`);
-  const run = () => {
+  const run = (env = {}) => {
     rmSync(join(dir, "log.ndjson"), { force: true });
     const r = spawnSync(process.execPath, ["--import", "./fetch.mjs", INDEXER, "vault"], {
-      cwd: dir, encoding: "utf8", env: { ...process.env, PATH: dir + delimiter + process.env.PATH },
+      cwd: dir, encoding: "utf8", env: { ...process.env, D1_DATABASE: "", PATH: dir + delimiter + process.env.PATH, ...env },
     });
     const log = existsSync(join(dir, "log.ndjson")) ? readFileSync(join(dir, "log.ndjson"), "utf8").trim().split("\n").map((l) => JSON.parse(l)) : [];
     return { ...r, log };
@@ -136,4 +147,22 @@ test("resposta ruim da API de embeddings aborta sem gravar nem apagar", () => {
     assert.deepEqual(r.log, [["list-vectors", 1], ["embed", 3]]);
     assert.deepEqual(t.ids(), ["antigo"]);
   }
+});
+
+test("com D1_DATABASE, sincroniza só a diferença, e só depois do Vectorize", () => {
+  const t = setup();
+  t.run(); // índice do Vectorize já pronto antes de o D1 ser ligado
+  writeFileSync(join(t.dir, "d1.json"), JSON.stringify(["antigo"]));
+  const d1 = () => JSON.parse(readFileSync(join(t.dir, "d1.json"), "utf8")).sort();
+  const env = { D1_DATABASE: "banco" };
+
+  assert.deepEqual(t.run(env).log, [["list-vectors", 3], ["d1-select", 1], ["d1-file", 1]]);
+  assert.deepEqual(d1(), t.ids().sort());
+  assert.deepEqual(t.run(env).log, [["list-vectors", 3], ["d1-select", 3]]);
+
+  rmSync(join(t.dir, "d1.json")); // D1 fora do ar: a execução falha, mas o Vectorize já foi atualizado
+  t.note("notas/nova.md", "# nova\ntexto novo");
+  const r = t.run(env);
+  assert.notEqual(r.status, 0);
+  assert.equal(t.ids().length, 4);
 });

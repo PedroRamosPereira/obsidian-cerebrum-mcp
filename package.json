@@ -5,7 +5,8 @@
   "scripts": {
     "deploy": "wrangler deploy",
     "typecheck": "tsc --noEmit",
-    "test": "node --test --experimental-strip-types test/paths.test.ts test/hybrid.test.ts indexer/frontmatter.test.mjs"
+    "eval": "node eval/run.mjs",
+    "test": "node --test --experimental-strip-types \"{test,indexer,eval}/**/*.test.{ts,mjs}\""
   },
   "devDependencies": {
     "@cloudflare/workers-types": "^5.20261203.1",
@@ -18,7 +19,8 @@
     "zod": "^4.6.7"
   },
   "version": "1.0.0",
-  "description": "",
+  "description": "Servidor MCP remoto para busca semântica e edição segura de notas de um vault do Obsidian, em Cloudflare Workers.",
+  "license": "ISC",
   "main": "index.js",
   "keywords": []
 }

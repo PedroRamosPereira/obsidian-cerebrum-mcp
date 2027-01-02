@@ -4,6 +4,7 @@ import { env } from "cloudflare:workers";
 import { z } from "zod";
 import { formatRecentChanges, normalizeSince, summarizeChanges, type CommitDetail } from "./recent-changes.js";
 import { okPath, okReadPath, parseAllowedFolders } from "./paths.js";
+import { registerVaultPrompts, registerVaultResources } from "./resources-prompts.js";
 import { buildCacheHints } from "./mcp-config.js";
 import { TOOL_ANNOTATIONS } from "./annotations.js";
 import { extractWikilinks, findBacklinks, formatLinksResult, prioritizeCandidates, resolveWikilink } from "./links.js";
@@ -278,6 +279,23 @@ function createServer() {
       return commit(path, next, cur.sha, message ?? `acrescenta em ${path}`);
     },
   );
+
+  registerVaultResources(server, {
+    isAllowedPath: canRead,
+    listPaths: async () => {
+      const r = await gh(`git/trees/${env.GITHUB_REF}?recursive=1`, J);
+      if (!r.ok) throw new Error(`GitHub respondeu ${r.status} ao listar notas`);
+      const { tree, truncated } = (await r.json()) as { tree: { path: string; type: string }[]; truncated?: boolean };
+      if (truncated) throw new Error("A árvore do repositório veio truncada pelo GitHub; não é possível listar todas as notas.");
+      return tree.filter((t) => t.type === "blob").map((t) => t.path);
+    },
+    readRawNote: async (path) => {
+      const r = await gh(`contents/${enc(path)}?ref=${env.GITHUB_REF}`, "application/vnd.github.raw+json");
+      return r.ok ? { ok: true as const, text: await r.text() } : { ok: false as const, status: r.status };
+    },
+  });
+
+  registerVaultPrompts(server);
 
   return server;
 }

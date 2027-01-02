@@ -17,7 +17,7 @@ export function parseAllowedFolders(raw?: string): string[] | null {
   return items;
 }
 
-// Restringe leitura de conteúdo (get_note e get_links) a okPath e, quando configurado, apenas às pastas permitidas.
+// Restringe leitura de conteúdo (get_note, get_links e recursos) a okPath e, quando configurado, apenas às pastas permitidas.
 export function okReadPath(p: string, allowedFolders?: string[] | null): boolean {
   if (!okPath(p)) return false;
   if (allowedFolders == null) return true;

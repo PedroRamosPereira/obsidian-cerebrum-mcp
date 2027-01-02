@@ -6,7 +6,7 @@ Servidor [Model Context Protocol (MCP)](https://modelcontextprotocol.io/) remoto
 
 ![Arquitetura do obsidian-cerebrum-mcp](./docs/assets/hero.svg)
 
-Construí este projeto para o meu vault pessoal do Obsidian (`obsidian-cerebrum`), para que clientes em nuvem e agentes remotos consigam ler, buscar e editar notas sem depender de um plugin local aberto nem de uma VPS ligada o tempo todo. O código principal tem cerca de 800 linhas no total, sem contar testes e avaliação: 611 no Worker (`src/`) e 204 no indexador em Node.js (`indexer/`).
+Construí este projeto para o meu vault pessoal do Obsidian (`obsidian-cerebrum`), para que clientes em nuvem e agentes remotos consigam ler, buscar e editar notas sem depender de um plugin local aberto nem de uma VPS ligada o tempo todo. O código principal tem cerca de 1.000 linhas no total, sem contar testes e avaliação: 791 no Worker (`src/`) e 204 no indexador em Node.js (`indexer/`).
 
 ## Como funciona
 
@@ -32,6 +32,11 @@ O servidor registra oito ferramentas em `/mcp` usando `@modelcontextprotocol/ser
 | `edit_note` | Escrita | GitHub Contents API | `path`, `old_text`, `new_text`, `message?` | Troca `old_text` por `new_text` apenas se ocorrer uma única vez, com trava por SHA do blob |
 | `append_note` | Escrita | GitHub Contents API | `path`, `text`, `message?` | Acrescenta texto ao fim de uma nota existente, com trava por SHA do blob |
 
+Além das ferramentas, o servidor publica recursos e prompts para os clientes MCP que os usam:
+
+- Cada nota permitida aparece como recurso `cerebrum://<caminho>`, com as mesmas travas de `get_note`. A listagem falha com erro se o GitHub devolver a árvore truncada.
+- Três prompts montam o pedido para o modelo a partir do `slug` de um projeto: `resumir-projeto`, `ideias-de` e `proximos-passos`. Eles só geram o texto do pedido; quem lê as notas é o cliente.
+
 ## Detalhes técnicos
 
 A autenticação em `/mcp` valida `Authorization: Bearer <MCP_TOKEN>` usando `crypto.subtle.timingSafeEqual` sobre bytes UTF-8. Se `MCP_TOKEN` não estiver definido, o Worker responde `401 Unauthorized` para qualquer requisição, para impedir que uma variável ausente deixe passar `Bearer undefined`.
@@ -49,13 +54,14 @@ O ID de cada chunk são os 32 primeiros caracteres hexadecimais do SHA-256 de mo
 ```text
 obsidian-cerebrum-mcp/
 ├── src/
-│   ├── index.ts                  # Cloudflare Worker: auth Bearer, 8 ferramentas MCP, GitHub + Vectorize
+│   ├── index.ts                  # Cloudflare Worker: auth Bearer, 8 ferramentas MCP, recursos, prompts, GitHub + Vectorize
 │   ├── annotations.ts            # Dicas de cada ferramenta (somente leitura, destrutiva)
 │   ├── env.d.ts                  # Tipos das variáveis opcionais
 │   ├── links.ts                  # get_links: wikilinks e backlinks, sem rede
 │   ├── mcp-config.ts             # Tempos de cache do MCP 2026-07-28
 │   ├── paths.ts                  # okPath() e okReadPath(): quais caminhos podem ser lidos e escritos
-│   └── recent-changes.ts         # recent_changes: resumo dos commits, sem rede
+│   ├── recent-changes.ts         # recent_changes: resumo dos commits, sem rede
+│   └── resources-prompts.ts      # Recursos cerebrum:// e prompts, sem rede
 ├── indexer/
 │   ├── index.mjs                 # Lista IDs, gera embeddings do que é novo, grava e limpa o índice
 │   ├── lib.mjs                   # Funções sem rede: leitura do vault, chunker, IDs e metadados
@@ -67,7 +73,7 @@ obsidian-cerebrum-mcp/
 │   ├── run.test.mjs              # Testes da avaliação, com um Worker falso
 │   └── perguntas.json            # Perguntas da avaliação (pergunta -> caminhos esperados)
 ├── test/
-│   └── *.test.ts                 # Testes do Worker: caminhos, anotações, cache, links e mudanças recentes
+│   └── *.test.ts                 # Testes do Worker: caminhos, anotações, cache, links, mudanças recentes, recursos e prompts
 ├── docs/assets/hero.svg          # Diagrama da arquitetura
 ├── .github/workflows/
 │   ├── indexar.yml               # Sincronização agendada do vault (cron: 17 */2 * * * e workflow_dispatch)
@@ -97,7 +103,7 @@ Variáveis opcionais do Worker, também em `wrangler.jsonc`:
 
 | Variável | Valor no repositório | Efeito |
 | :--- | :--- | :--- |
-| `ALLOWED_READ_FOLDERS` | `projetos,estudos,notas` | Pastas de onde `get_note` e `get_links` podem ler conteúdo |
+| `ALLOWED_READ_FOLDERS` | `projetos,estudos,notas` | Pastas de onde `get_note`, `get_links` e os recursos podem ler conteúdo |
 
 ```bash
 # Validar tipos do Worker

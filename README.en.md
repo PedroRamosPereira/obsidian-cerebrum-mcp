@@ -6,7 +6,7 @@ Remote [Model Context Protocol (MCP)](https://modelcontextprotocol.io/) server t
 
 ![obsidian-cerebrum-mcp architecture](./docs/assets/hero.svg)
 
-I built this for my own Obsidian vault (`obsidian-cerebrum`) so cloud clients and remote agents can read, search, and edit notes without keeping a local desktop plugin or VPS running. The whole implementation sits in about 800 lines of code, not counting tests and evaluation: 611 in the Cloudflare Worker (`src/`) and 204 in the Node.js indexer (`indexer/`).
+I built this for my own Obsidian vault (`obsidian-cerebrum`) so cloud clients and remote agents can read, search, and edit notes without keeping a local desktop plugin or VPS running. The whole implementation sits in about 1,000 lines of code, not counting tests and evaluation: 791 in the Cloudflare Worker (`src/`) and 204 in the Node.js indexer (`indexer/`).
 
 ## How it works
 
@@ -32,6 +32,11 @@ The server registers eight tools on `/mcp` using `@modelcontextprotocol/server`,
 | `edit_note` | Write | GitHub Contents API | `path`, `old_text`, `new_text`, `message?` | Replaces `old_text` with `new_text` only when it matches once, locked by Git blob SHA |
 | `append_note` | Write | GitHub Contents API | `path`, `text`, `message?` | Appends text to the end of an existing note, locked by Git blob SHA |
 
+Besides the tools, the server publishes resources and prompts for the MCP clients that use them:
+
+- Each allowed note shows up as a `cerebrum://<path>` resource, behind the same checks as `get_note`. Listing fails with an error if GitHub returns a truncated tree.
+- Three prompts build a request for the model from a project `slug`: `resumir-projeto` (summarize), `ideias-de` (ideas), and `proximos-passos` (next steps). They only produce the request text, in Portuguese; the client reads the notes.
+
 ## Technical details
 
 Authentication on `/mcp` checks `Authorization: Bearer <MCP_TOKEN>` with `crypto.subtle.timingSafeEqual` over UTF-8 byte arrays. If `MCP_TOKEN` is missing or empty, the Worker returns `401 Unauthorized` to every request so a misconfigured deployment cannot accept `Bearer undefined`.
@@ -49,13 +54,14 @@ Each chunk ID is the first 32 hex characters of the SHA-256 of model, path, titl
 ```text
 obsidian-cerebrum-mcp/
 ├── src/
-│   ├── index.ts                  # Cloudflare Worker: Bearer auth, 8 MCP tools, GitHub + Vectorize calls
+│   ├── index.ts                  # Cloudflare Worker: Bearer auth, 8 MCP tools, resources, prompts, GitHub + Vectorize calls
 │   ├── annotations.ts            # Hints for each tool (read-only, destructive)
 │   ├── env.d.ts                  # Types for the optional variables
 │   ├── links.ts                  # get_links: wikilinks and backlinks, network-free
 │   ├── mcp-config.ts             # MCP 2026-07-28 cache lifetimes
 │   ├── paths.ts                  # okPath() and okReadPath(): which paths can be read and written
-│   └── recent-changes.ts         # recent_changes: commit summary, network-free
+│   ├── recent-changes.ts         # recent_changes: commit summary, network-free
+│   └── resources-prompts.ts      # cerebrum:// resources and prompts, network-free
 ├── indexer/
 │   ├── index.mjs                 # Lists IDs, embeds what is new, upserts, and cleans up the index
 │   ├── lib.mjs                   # Network-free functions: vault reader, chunker, IDs, and metadata
@@ -67,7 +73,7 @@ obsidian-cerebrum-mcp/
 │   ├── run.test.mjs              # Evaluation tests, with a fake Worker
 │   └── perguntas.json            # Evaluation questions (query -> expected note paths)
 ├── test/
-│   └── *.test.ts                 # Worker tests: paths, annotations, cache, links, and recent changes
+│   └── *.test.ts                 # Worker tests: paths, annotations, cache, links, recent changes, resources, and prompts
 ├── docs/assets/hero.svg          # Architecture diagram
 ├── .github/workflows/
 │   ├── indexar.yml               # Scheduled vault sync (cron: 17 */2 * * * and workflow_dispatch)
@@ -97,7 +103,7 @@ Optional Worker variables, also in `wrangler.jsonc`:
 
 | Variable | Value in this repo | Effect |
 | :--- | :--- | :--- |
-| `ALLOWED_READ_FOLDERS` | `projetos,estudos,notas` | Folders `get_note` and `get_links` can read content from |
+| `ALLOWED_READ_FOLDERS` | `projetos,estudos,notas` | Folders `get_note`, `get_links`, and resources can read content from |
 
 ```bash
 # Type-check the Worker

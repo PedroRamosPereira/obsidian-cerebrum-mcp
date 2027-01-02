@@ -4,6 +4,7 @@ import { env } from "cloudflare:workers";
 import { z } from "zod";
 import { formatRecentChanges, normalizeSince, summarizeChanges, type CommitDetail } from "./recent-changes.js";
 import { okPath, okReadPath, parseAllowedFolders } from "./paths.js";
+import { applyBoost, isBoostEnabled, parseFolderWeights } from "./boost.js";
 import { applyRerank, buildRerankContexts, isRerankEnabled, RERANK_MODEL, type RerankResponse } from "./rerank.js";
 import { registerVaultPrompts, registerVaultResources } from "./resources-prompts.js";
 import { buildCacheHints } from "./mcp-config.js";
@@ -11,7 +12,7 @@ import { TOOL_ANNOTATIONS } from "./annotations.js";
 import { extractWikilinks, findBacklinks, formatLinksResult, prioritizeCandidates, resolveWikilink } from "./links.js";
 
 const MODEL = "@cf/google/embeddinggemma-2";
-const CANDIDATES = 20; // quantos trechos buscar quando algo reordena depois; é também o máximo de top_k
+const CANDIDATES = 20; // quantos trechos buscar quando algo reordena depois (rerank, boost); é também o máximo de top_k
 const text = (t: string) => ({ content: [{ type: "text" as const, text: t }] });
 
 const gh = (path: string, accept: string, init: RequestInit = {}) =>
@@ -74,12 +75,13 @@ function createServer() {
     async ({ query, project, folder, tag, top_k }) => {
       const limit = top_k ?? 8;
       const useRerank = isRerankEnabled(env.ENABLE_RERANK);
+      const useBoost = isBoostEnabled(env.ENABLE_BOOST);
       const emb: any = await env.AI.run(MODEL as any, { input: [`task: search result | query: ${query}`] });
       const filter = Object.fromEntries(
         Object.entries({ project, folder, tag }).filter(([, v]) => v),
       ) as Record<string, string>;
       const res = await env.VECTORIZE.query(emb.data[0].embedding ?? emb.data[0], {
-        topK: useRerank ? CANDIDATES : limit,
+        topK: useRerank || useBoost ? CANDIDATES : limit,
         returnMetadata: "all",
         ...(Object.keys(filter).length ? { filter } : {}),
       });
@@ -96,6 +98,15 @@ function createServer() {
         } catch (e) {
           console.error("rerank falhou, mantendo a ordem do Vectorize:", e);
         }
+      }
+
+      if (useBoost) {
+        const recencyWeight = Number(env.BOOST_RECENCY_WEIGHT || 0.05);
+        matches = applyBoost(matches, {
+          topK: matches.length,
+          folderWeights: parseFolderWeights(env.BOOST_FOLDER_WEIGHTS),
+          recencyWeight: Number.isFinite(recencyWeight) ? recencyWeight : 0.05,
+        });
       }
 
       return text(

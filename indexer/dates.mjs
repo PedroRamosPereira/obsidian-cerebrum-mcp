@@ -1,13 +1,12 @@
 import { execFileSync } from "node:child_process";
+import { split } from "./frontmatter.mjs";
 
 /**
  * Lê `updated:` ou `created:` do frontmatter YAML em formato `DD-MM-YYYY` ou `YYYY-MM-DD`
  * e devolve timestamp Unix em segundos (UTC), ou null se ausente/inválido.
  */
 export function parseFrontmatterDate(rawText) {
-  const m = rawText.match(/^---\n([\s\S]*?)\n---\n?/);
-  if (!m) return null;
-  const fm = m[1];
+  const { fm } = split(rawText);
   const raw =
     fm.match(/^updated:[ \t]*["']?([^"'\n#]+)["']?/m)?.[1]?.trim() ??
     fm.match(/^created:[ \t]*["']?([^"'\n#]+)["']?/m)?.[1]?.trim();
@@ -38,7 +37,7 @@ export function noteUpdatedAt(vaultDir, relPath, rawText, mtimeMs, useGitHistory
   if (useGitHistory) {
     try {
       const ts = Number(
-        execFileSync("git", ["-C", vaultDir, "log", "-1", "--format=%ct", "--", relPath], {
+        execFileSync("git", ["--literal-pathspecs", "-C", vaultDir, "log", "-1", "--format=%ct", "--", relPath], {
           encoding: "utf8",
           stdio: ["ignore", "pipe", "ignore"],
         }).trim(),

@@ -6,7 +6,7 @@ Remote [Model Context Protocol (MCP)](https://modelcontextprotocol.io/) server t
 
 ![obsidian-cerebrum-mcp architecture](./docs/assets/hero.svg)
 
-I built this for my own Obsidian vault (`obsidian-cerebrum`) so cloud clients and remote agents can read, search, and edit notes without keeping a local desktop plugin or VPS running. The whole implementation sits in about 1,050 lines of code, not counting tests and evaluation: 865 in the Cloudflare Worker (`src/`) and 204 in the Node.js indexer (`indexer/`).
+I built this for my own Obsidian vault (`obsidian-cerebrum`) so cloud clients and remote agents can read, search, and edit notes without keeping a local desktop plugin or VPS running. The whole implementation sits in about 1,200 lines of code, not counting tests and evaluation: 940 in the Cloudflare Worker (`src/`) and 265 in the Node.js indexer (`indexer/`).
 
 ## How it works
 
@@ -45,6 +45,8 @@ Write tools avoid full-file rewrites and silent overwrites. `okPath()` rejects a
 
 With `ENABLE_RERANK` on, `search_notes` fetches 20 chunks from Vectorize, sends the question and the chunks (up to 2,000 characters each) to `@cf/baai/bge-reranker-base`, and returns the best `top_k`. The score shown is then the reranker score, which cannot be compared with cosine similarity. If the call fails, the Vectorize order is kept and the error goes to the Worker log. Each search then makes two Workers AI calls.
 
+With `ENABLE_BOOST` on, `search_notes` adds a folder bonus and a note date bonus (`updated_at`) to the score and shows the resulting sum. The date comes from the last commit that touched the note; without full Git history, it comes from `updated` or `created` in the frontmatter and, last, from the file date. It lives only in the metadata and is not part of the chunk ID. So an unchanged chunk keeps the date from when it was written, and vectors written before this version get no date bonus until they are rebuilt.
+
 The indexer (`indexer/index.mjs`) uses only Node.js built-ins (`node:fs`, `node:path`, `node:crypto`, `node:child_process`, native `fetch`) and delegates Vectorize writes to `npx wrangler vectorize`. It walks `projetos/`, `estudos/`, and `notas/`, leaving `linkedin/` and other root folders out, and skips the same config directories `okPath()` blocks, at any level. If any of those three folders is missing from the checkout, the script aborts with an error before writing anything, so a renamed or missing folder cannot wipe its vectors. Markdown is split on `H1` to `H3` headings while tracking backtick and `~~~` code fences so `#` comments inside code blocks do not break sections. Paragraphs are grouped into chunks of 40 to 400 estimated tokens (`chars / 3.5`), merging short trailing pieces into the previous chunk when they fit.
 
 Embeddings follow the asymmetric format expected by `embeddinggemma-2`: chunks are sent in batches of 16 as `title: {path} > {title} | text: {text}`, while queries run as `task: search result | query: {query}`. Before upserting, the indexer checks that the returned batch size matches the input and that vectors have 768 dimensions.
@@ -58,6 +60,7 @@ obsidian-cerebrum-mcp/
 ├── src/
 │   ├── index.ts                  # Cloudflare Worker: Bearer auth, 8 MCP tools, resources, prompts, GitHub + Vectorize calls
 │   ├── annotations.ts            # Hints for each tool (read-only, destructive)
+│   ├── boost.ts                  # search_notes: optional folder and date bonus, no network
 │   ├── env.d.ts                  # Types for the optional variables
 │   ├── links.ts                  # get_links: wikilinks and backlinks, network-free
 │   ├── mcp-config.ts             # MCP 2026-07-28 cache lifetimes
@@ -69,6 +72,7 @@ obsidian-cerebrum-mcp/
 │   ├── index.mjs                 # Lists IDs, embeds what is new, upserts, and cleans up the index
 │   ├── lib.mjs                   # Network-free functions: vault reader, chunker, IDs, and metadata
 │   ├── frontmatter.mjs           # Frontmatter tag parser
+│   ├── dates.mjs                 # Date of each note: last commit, frontmatter, or file
 │   └── *.test.mjs                # Indexer tests, with a fake index and fake embeddings
 ├── eval/
 │   ├── run.mjs                   # npm run eval: recall@5 and MRR against the deployed Worker
@@ -108,6 +112,9 @@ Optional Worker variables, also in `wrangler.jsonc`:
 | :--- | :--- | :--- |
 | `ALLOWED_READ_FOLDERS` | `projetos,estudos,notas` | Folders `get_note`, `get_links`, and resources can read content from |
 | `ENABLE_RERANK` | `false` | With `true`, `search_notes` fetches 20 chunks and `bge-reranker-base` reorders them |
+| `ENABLE_BOOST` | `false` | With `true`, `search_notes` adds a folder and a date bonus to the score of 20 chunks and reorders them |
+| `BOOST_FOLDER_WEIGHTS` | not set (`projetos:0.05,estudos:0.02,notas:0.01`) | Bonus of each folder; only used with `ENABLE_BOOST` |
+| `BOOST_RECENCY_WEIGHT` | not set (`0.05`) | Maximum bonus of a note changed today; decays with a 30-day constant |
 
 ```bash
 # Type-check the Worker

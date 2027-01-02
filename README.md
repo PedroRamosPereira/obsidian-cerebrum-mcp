@@ -6,7 +6,7 @@ Servidor [Model Context Protocol (MCP)](https://modelcontextprotocol.io/) remoto
 
 ![Arquitetura do obsidian-cerebrum-mcp](./docs/assets/hero.svg)
 
-Construí este projeto para o meu vault pessoal do Obsidian (`obsidian-cerebrum`), para que clientes em nuvem e agentes remotos consigam ler, buscar e editar notas sem depender de um plugin local aberto nem de uma VPS ligada o tempo todo. O código principal tem cerca de 1.050 linhas no total, sem contar testes e avaliação: 865 no Worker (`src/`) e 204 no indexador em Node.js (`indexer/`).
+Construí este projeto para o meu vault pessoal do Obsidian (`obsidian-cerebrum`), para que clientes em nuvem e agentes remotos consigam ler, buscar e editar notas sem depender de um plugin local aberto nem de uma VPS ligada o tempo todo. O código principal tem cerca de 1.200 linhas no total, sem contar testes e avaliação: 940 no Worker (`src/`) e 265 no indexador em Node.js (`indexer/`).
 
 ## Como funciona
 
@@ -45,6 +45,8 @@ As ferramentas de escrita evitam reescrever arquivos inteiros e previnem sobresc
 
 Com `ENABLE_RERANK` ligado, `search_notes` busca 20 trechos no Vectorize, envia a pergunta e os trechos (até 2.000 caracteres cada) ao `@cf/baai/bge-reranker-base` e devolve os `top_k` melhores. O score mostrado passa a ser o do reranker, que não é comparável com a similaridade de cosseno. Se a chamada falhar, a ordem do Vectorize é mantida e o erro vai para o log do Worker. Cada busca passa a fazer duas chamadas ao Workers AI.
 
+Com `ENABLE_BOOST` ligado, `search_notes` soma ao score um bônus da pasta e outro da data da nota (`updated_at`) e mostra o score já somado. A data vem do último commit que tocou a nota; sem o histórico completo do Git, vem de `updated` ou `created` no frontmatter e, por fim, da data do arquivo. Ela fica só nos metadados e não entra no ID do trecho. Por isso um trecho que não mudou mantém a data de quando foi gravado, e os vetores gravados antes desta versão ficam sem o bônus de data até serem refeitos.
+
 O indexador (`indexer/index.mjs`) usa apenas módulos nativos do Node.js (`node:fs`, `node:path`, `node:crypto`, `node:child_process` e `fetch`) e delega as operações no Vectorize para `npx wrangler vectorize`. Ele percorre `projetos/`, `estudos/` e `notas/`, deixando `linkedin/` e outras pastas da raiz de fora, e pula as mesmas pastas de configuração que `okPath()` bloqueia, em qualquer nível. Se uma dessas três pastas não existir no checkout, o script aborta com erro antes de qualquer gravação, para que uma pasta renomeada ou ausente não apague os vetores dela. O corte do Markdown respeita títulos de `H1` a `H3` e acompanha blocos de código cercados por crases ou `~~~` para que comentários com `#` dentro de código não quebrem seções. Os parágrafos são agrupados entre 40 e 400 tokens estimados (`caracteres / 3.5`), juntando trechos curtos ao bloco anterior quando cabem no limite.
 
 Os embeddings seguem o formato assimétrico esperado pelo `embeddinggemma-2`: os chunks são enviados em lotes de 16 como `title: {path} > {title} | text: {text}`, enquanto as consultas usam `task: search result | query: {query}`. Antes de gravar, o script confere se o tamanho do lote retornado bate com a entrada e se cada vetor tem 768 dimensões.
@@ -58,6 +60,7 @@ obsidian-cerebrum-mcp/
 ├── src/
 │   ├── index.ts                  # Cloudflare Worker: auth Bearer, 8 ferramentas MCP, recursos, prompts, GitHub + Vectorize
 │   ├── annotations.ts            # Dicas de cada ferramenta (somente leitura, destrutiva)
+│   ├── boost.ts                  # search_notes: bônus opcional por pasta e data, sem rede
 │   ├── env.d.ts                  # Tipos das variáveis opcionais
 │   ├── links.ts                  # get_links: wikilinks e backlinks, sem rede
 │   ├── mcp-config.ts             # Tempos de cache do MCP 2026-07-28
@@ -69,6 +72,7 @@ obsidian-cerebrum-mcp/
 │   ├── index.mjs                 # Lista IDs, gera embeddings do que é novo, grava e limpa o índice
 │   ├── lib.mjs                   # Funções sem rede: leitura do vault, chunker, IDs e metadados
 │   ├── frontmatter.mjs           # Parser de tags do frontmatter
+│   ├── dates.mjs                 # Data de cada nota: último commit, frontmatter ou arquivo
 │   └── *.test.mjs                # Testes do indexador, com índice e embeddings falsos
 ├── eval/
 │   ├── run.mjs                   # npm run eval: recall@5 e MRR contra o Worker publicado
@@ -108,6 +112,9 @@ Variáveis opcionais do Worker, também em `wrangler.jsonc`:
 | :--- | :--- | :--- |
 | `ALLOWED_READ_FOLDERS` | `projetos,estudos,notas` | Pastas de onde `get_note`, `get_links` e os recursos podem ler conteúdo |
 | `ENABLE_RERANK` | `false` | Com `true`, `search_notes` busca 20 trechos e o `bge-reranker-base` refaz a ordem |
+| `ENABLE_BOOST` | `false` | Com `true`, `search_notes` soma um bônus por pasta e por data ao score de 20 trechos e refaz a ordem |
+| `BOOST_FOLDER_WEIGHTS` | ausente (`projetos:0.05,estudos:0.02,notas:0.01`) | Bônus de cada pasta; só vale com `ENABLE_BOOST` |
+| `BOOST_RECENCY_WEIGHT` | ausente (`0.05`) | Bônus máximo de uma nota alterada hoje; cai com uma constante de 30 dias |
 
 ```bash
 # Validar tipos do Worker

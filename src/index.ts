@@ -2,8 +2,11 @@ import { McpServer } from "@modelcontextprotocol/server";
 import { createMcpHandler } from "agents/mcp/server";
 import { env } from "cloudflare:workers";
 import { z } from "zod";
+import { formatRecentChanges, normalizeSince, summarizeChanges, type CommitDetail } from "./recent-changes.js";
 import { okPath, okReadPath, parseAllowedFolders } from "./paths.js";
-import { registerVaultPrompts, registerVaultResources } from "./resources-prompts.js";
+import { buildCacheHints } from "./mcp-config.js";
+import { TOOL_ANNOTATIONS } from "./annotations.js";
+import { extractWikilinks, findBacklinks, formatLinksResult, prioritizeCandidates, resolveWikilink } from "./links.js";
 
 const MODEL = "@cf/google/embeddinggemma-2";
 const text = (t: string) => ({ content: [{ type: "text" as const, text: t }] });
@@ -16,6 +19,9 @@ const gh = (path: string, accept: string, init: RequestInit = {}) =>
 
 const J = "application/vnd.github+json";
 const fail = (t: string) => ({ isError: true, ...text(t) });
+
+// ALLOWED_READ_FOLDERS limita de quais pastas o conteúdo das notas pode sair; escrita usa só okPath
+const canRead = (p: string) => okReadPath(p, parseAllowedFolders(env.ALLOWED_READ_FOLDERS));
 
 const enc = (p: string) => p.split("/").map(encodeURIComponent).join("/"); // há nomes com espaço e acento
 const b64 = (s: string) => btoa(Array.from(new TextEncoder().encode(s), (b) => String.fromCharCode(b)).join(""));
@@ -43,13 +49,17 @@ async function commit(path: string, content: string, sha: string | undefined, ms
 }
 
 function createServer() {
-  const server = new McpServer({ name: "cerebrum", version: "1.0.0" });
+  const server = new McpServer(
+    { name: "cerebrum", version: "1.0.0" },
+    { cacheHints: buildCacheHints(env) },
+  );
 
   server.registerTool(
     "search_notes",
     {
       description:
         "Busca semântica no vault, em linguagem natural. Filtros opcionais: project (slug em projetos/), folder (projetos, estudos, notas) e tag (tipo da nota).",
+      annotations: TOOL_ANNOTATIONS.search_notes,
       inputSchema: {
         query: z.string(),
         project: z.string().optional(),
@@ -80,12 +90,69 @@ function createServer() {
     "get_note",
     {
       description: "Lê uma nota inteira, sempre atual, direto do GitHub. Exemplo de path: pasta/nota.md",
+      annotations: TOOL_ANNOTATIONS.get_note,
       inputSchema: { path: z.string() },
     },
     async ({ path }) => {
-      if (!okPath(path)) return fail(`Caminho não permitido: ${path}`);
+      if (!canRead(path)) return fail(`Caminho não permitido: ${path}`);
       const r = await gh(`contents/${enc(path)}?ref=${env.GITHUB_REF}`, "application/vnd.github.raw+json");
       return r.ok ? text(await r.text()) : { isError: true, ...text(`GitHub respondeu ${r.status} para ${path}`) };
+    },
+  );
+
+  server.registerTool(
+    "get_links",
+    {
+      description:
+        "Devolve os wikilinks ([[...]]) de saída de uma nota e os backlinks (notas que citam esta nota). Opcional: informe `folder` para focar a busca de backlinks.",
+      annotations: TOOL_ANNOTATIONS.get_links,
+      inputSchema: {
+        path: z.string(),
+        folder: z.string().optional(),
+      },
+    },
+    async ({ path, folder }) => {
+      if (!canRead(path)) return fail(`Caminho não permitido: ${path}`);
+      const [noteRes, treeRes] = await Promise.all([
+        gh(`contents/${enc(path)}?ref=${env.GITHUB_REF}`, "application/vnd.github.raw+json"),
+        gh(`git/trees/${env.GITHUB_REF}?recursive=1`, J),
+      ]);
+      if (!noteRes.ok) return fail(`GitHub respondeu ${noteRes.status} para ${path}`);
+      if (!treeRes.ok) return fail(`GitHub respondeu ${treeRes.status} ao listar árvore.`);
+
+      const body = await noteRes.text();
+      const { tree } = (await treeRes.json()) as { tree: { path: string; type: string }[] };
+      const allPaths = tree.filter((t) => t.type === "blob" && okPath(t.path)).map((t) => t.path);
+
+      const outgoing = extractWikilinks(body).map((target) => ({
+        target,
+        resolved: resolveWikilink(target, allPaths, path),
+      }));
+
+      const { candidates, total, truncated } = prioritizeCandidates(path, allPaths.filter(canRead), folder, 40);
+      const scannedNotes: { path: string; body: string }[] = [];
+      for (let i = 0; i < candidates.length; i += 8) {
+        const batch = candidates.slice(i, i + 8);
+        const fetched = await Promise.all(
+          batch.map(async (p) => {
+            const r = await gh(`contents/${enc(p)}?ref=${env.GITHUB_REF}`, "application/vnd.github.raw+json");
+            return r.ok ? { path: p, body: await r.text() } : null;
+          }),
+        );
+        for (const item of fetched) if (item) scannedNotes.push(item);
+      }
+
+      const backlinks = findBacklinks(path, scannedNotes, allPaths);
+      return text(
+        formatLinksResult({
+          path,
+          outgoing,
+          backlinks,
+          scanned: scannedNotes.length,
+          total,
+          truncated,
+        }),
+      );
     },
   );
 
@@ -93,17 +160,70 @@ function createServer() {
     "list_notes",
     {
       description: "Lista os arquivos .md do vault, opcionalmente dentro de uma pasta.",
+      annotations: TOOL_ANNOTATIONS.list_notes,
       inputSchema: { folder: z.string().optional() },
     },
     async ({ folder }) => {
       const r = await gh(`git/trees/${env.GITHUB_REF}?recursive=1`, "application/vnd.github+json");
       if (!r.ok) return { isError: true, ...text(`GitHub respondeu ${r.status}`) };
-      const { tree } = (await r.json()) as { tree: { path: string; type: string }[] };
-      const clean = folder?.replace(/^(\.?\/)+|\/+$/g, "");
+      const { tree, truncated } = (await r.json()) as { tree: { path: string; type: string }[]; truncated?: boolean };
+      if (truncated) return fail("A árvore do repositório veio truncada pelo GitHub; não é possível garantir a listagem completa.");
+      const clean = folder?.split("/").filter((seg) => seg && seg !== ".").join("/");
       const prefix = clean ? `${clean}/` : "";
       return text(
         tree.filter((t) => t.type === "blob" && t.path.endsWith(".md") && t.path.startsWith(prefix)).map((t) => t.path).join("\n"),
       );
+    },
+  );
+
+  server.registerTool(
+    "recent_changes",
+    {
+      description:
+        "Lista notas (.md) alteradas desde uma data (ISO 8601 ou AAAA-MM-DD), lendo os commits direto do GitHub e indicando se o commit veio do MCP (mcp:) ou de edição manual.",
+      annotations: TOOL_ANNOTATIONS.recent_changes,
+      inputSchema: {
+        since: z.string().describe("Data/hora inicial em ISO 8601 (ex.: 2026-12-15 ou 2026-12-15T00:00:00Z)"),
+        folder: z.string().optional().describe("Opcional: filtra notas dentro de uma pasta (ex.: projetos/cerebrum-mcp)"),
+        limit: z.number().int().min(1).max(20).optional().describe("Máximo de commits a inspecionar (padrão: 15, máx.: 20)"),
+      },
+    },
+    async ({ since, folder, limit }) => {
+      const iso = normalizeSince(since);
+      if (!iso) return fail(`Data inválida em since: ${since}. Use ISO 8601 (ex.: 2026-12-15).`);
+
+      const perPage = limit ?? 15;
+      const listRes = await gh(
+        `commits?sha=${encodeURIComponent(env.GITHUB_REF)}&since=${encodeURIComponent(iso)}&per_page=${perPage}`,
+        J,
+      );
+      if (!listRes.ok) return fail(`GitHub respondeu ${listRes.status} ao listar commits.`);
+
+      const items = (await listRes.json()) as {
+        sha: string;
+        commit?: { message?: string; committer?: { date?: string }; author?: { date?: string } };
+      }[];
+      if (!items.length) return text("Nenhuma nota alterada no período.");
+
+      const details = await Promise.all(
+        items.map(async (item): Promise<CommitDetail> => {
+          const r = await gh(`commits/${encodeURIComponent(item.sha)}`, J);
+          if (!r.ok) throw new Error(`GitHub respondeu ${r.status} ao ler commit ${item.sha.slice(0, 7)}`);
+          const j = (await r.json()) as {
+            sha: string;
+            commit?: { message?: string; committer?: { date?: string }; author?: { date?: string } };
+            files?: { filename: string; status?: string }[];
+          };
+          return {
+            sha: j.sha,
+            date: j.commit?.committer?.date ?? j.commit?.author?.date ?? "",
+            message: j.commit?.message ?? "",
+            files: j.files ?? [],
+          };
+        }),
+      );
+
+      return text(formatRecentChanges(summarizeChanges(details, { folder, isAllowed: okPath })));
     },
   );
 
@@ -114,6 +234,7 @@ function createServer() {
     {
       description:
         "Cria uma nota nova (.md) com commit direto na main. Falha se o arquivo já existir; para alterar uma nota existente use edit_note ou append_note. Siga as convenções do vault: nome kebab-case, frontmatter com tags e created.",
+      annotations: TOOL_ANNOTATIONS.create_note,
       inputSchema: { path: z.string(), content: z.string(), message: msg },
     },
     async ({ path, content, message }) => {
@@ -128,13 +249,15 @@ function createServer() {
     {
       description:
         "Altera uma nota existente trocando um trecho exato (old_text) por outro (new_text), com commit direto na main. old_text precisa aparecer exatamente uma vez; inclua contexto suficiente. Não reescreve a nota inteira.",
+      annotations: TOOL_ANNOTATIONS.edit_note,
       inputSchema: { path: z.string(), old_text: z.string().min(1), new_text: z.string(), message: msg },
     },
     async ({ path, old_text, new_text, message }) => {
       if (!okPath(path)) return fail(`Caminho não permitido: ${path}`);
       const cur = await current(path);
       if (!cur) return fail(`${path} não existe.`);
-      const n = cur.body.split(old_text).length - 1;
+      let n = 0; // conta também ocorrências sobrepostas, que split() pula
+      for (let i = cur.body.indexOf(old_text); i !== -1; i = cur.body.indexOf(old_text, i + 1)) n++;
       if (n !== 1) return fail(`old_text aparece ${n} vezes em ${path}; precisa aparecer exatamente 1.`);
       return commit(path, cur.body.replace(old_text, () => new_text), cur.sha, message ?? `edita ${path}`);
     },
@@ -144,32 +267,17 @@ function createServer() {
     "append_note",
     {
       description: "Acrescenta texto ao final de uma nota existente, com commit direto na main.",
+      annotations: TOOL_ANNOTATIONS.append_note,
       inputSchema: { path: z.string(), text: z.string().min(1), message: msg },
     },
     async ({ path, text: add, message }) => {
       if (!okPath(path)) return fail(`Caminho não permitido: ${path}`);
       const cur = await current(path);
       if (!cur) return fail(`${path} não existe.`);
-      return commit(path, cur.body.replace(/\n*$/, "\n") + add.replace(/^\n*/, "\n"), cur.sha, message ?? `acrescenta em ${path}`);
+      const next = cur.body ? cur.body.replace(/\n*$/, "\n") + add.replace(/^\n*/, "\n") : add;
+      return commit(path, next, cur.sha, message ?? `acrescenta em ${path}`);
     },
   );
-
-  const allowedReadFolders = parseAllowedFolders(env.ALLOWED_READ_FOLDERS);
-  registerVaultResources(server, {
-    isAllowedPath: (p) => okReadPath(p, allowedReadFolders),
-    listPaths: async () => {
-      const r = await gh(`git/trees/${env.GITHUB_REF}?recursive=1`, J);
-      if (!r.ok) throw new Error(`GitHub respondeu ${r.status} ao listar notas`);
-      const { tree } = (await r.json()) as { tree: { path: string; type: string }[] };
-      return tree.filter((t) => t.type === "blob" && t.path.endsWith(".md")).map((t) => t.path);
-    },
-    readRawNote: async (path) => {
-      const r = await gh(`contents/${enc(path)}?ref=${env.GITHUB_REF}`, "application/vnd.github.raw+json");
-      return r.ok ? { ok: true as const, text: await r.text() } : { ok: false as const, status: r.status };
-    },
-  });
-
-  registerVaultPrompts(server);
 
   return server;
 }

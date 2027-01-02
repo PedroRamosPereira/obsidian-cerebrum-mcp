@@ -19,6 +19,7 @@
 		"GITHUB_REPO": "PedroRamosPereira/obsidian-cerebrum",
 		"GITHUB_REF": "main",
 		"GITHUB_API": "https://api.github.com",
-		"ALLOWED_READ_FOLDERS": "projetos,estudos,notas"
+		"ALLOWED_READ_FOLDERS": "projetos,estudos,notas",
+		"ENABLE_RERANK": "false"
 	}
 }

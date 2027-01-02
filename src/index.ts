@@ -4,12 +4,14 @@ import { env } from "cloudflare:workers";
 import { z } from "zod";
 import { formatRecentChanges, normalizeSince, summarizeChanges, type CommitDetail } from "./recent-changes.js";
 import { okPath, okReadPath, parseAllowedFolders } from "./paths.js";
+import { applyRerank, buildRerankContexts, isRerankEnabled, RERANK_MODEL, type RerankResponse } from "./rerank.js";
 import { registerVaultPrompts, registerVaultResources } from "./resources-prompts.js";
 import { buildCacheHints } from "./mcp-config.js";
 import { TOOL_ANNOTATIONS } from "./annotations.js";
 import { extractWikilinks, findBacklinks, formatLinksResult, prioritizeCandidates, resolveWikilink } from "./links.js";
 
 const MODEL = "@cf/google/embeddinggemma-2";
+const CANDIDATES = 20; // quantos trechos buscar quando algo reordena depois; é também o máximo de top_k
 const text = (t: string) => ({ content: [{ type: "text" as const, text: t }] });
 
 const gh = (path: string, accept: string, init: RequestInit = {}) =>
@@ -70,17 +72,35 @@ function createServer() {
       },
     },
     async ({ query, project, folder, tag, top_k }) => {
+      const limit = top_k ?? 8;
+      const useRerank = isRerankEnabled(env.ENABLE_RERANK);
       const emb: any = await env.AI.run(MODEL as any, { input: [`task: search result | query: ${query}`] });
       const filter = Object.fromEntries(
         Object.entries({ project, folder, tag }).filter(([, v]) => v),
       ) as Record<string, string>;
       const res = await env.VECTORIZE.query(emb.data[0].embedding ?? emb.data[0], {
-        topK: top_k ?? 8,
+        topK: useRerank ? CANDIDATES : limit,
         returnMetadata: "all",
         ...(Object.keys(filter).length ? { filter } : {}),
       });
+
+      let matches = res.matches;
+      if (useRerank && matches.length > 1) {
+        try {
+          const ranked = (await env.AI.run(RERANK_MODEL as any, {
+            query,
+            contexts: buildRerankContexts(matches),
+            top_k: matches.length,
+          } as any)) as RerankResponse;
+          matches = applyRerank(matches, ranked, matches.length);
+        } catch (e) {
+          console.error("rerank falhou, mantendo a ordem do Vectorize:", e);
+        }
+      }
+
       return text(
-        res.matches
+        matches
+          .slice(0, limit)
           .map((m) => `[${m.score.toFixed(3)}] ${m.metadata?.path} > ${m.metadata?.title}\n${m.metadata?.text}`)
           .join("\n\n---\n\n") || "Nenhum resultado.",
       );

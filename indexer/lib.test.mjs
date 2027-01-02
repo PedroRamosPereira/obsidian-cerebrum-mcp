@@ -53,6 +53,11 @@ test("readChunks ignora links simbólicos e entradas que não são arquivo", () 
   assert.deepEqual(readChunks(dir, ["notas"]).map((c) => c.path), ["notas/a.md"]);
 });
 
+test("readChunks pula pastas de configuração em qualquer nível, sem diferenciar maiúsculas", () => {
+  const dir = vault({ "notas/a.md": "corpo", "notas/.obsidian/b.md": "não", "notas/x/.Claude/c.md": "não", "notas/x.claude/d.md": "corpo" });
+  assert.deepEqual(readChunks(dir, ["notas"]).map((c) => c.path).sort(), ["notas/a.md", "notas/x.claude/d.md"]);
+});
+
 test("readChunks propaga erro de leitura em vez de pular a pasta", { skip: process.getuid?.() === 0 && "root ignora permissões" }, () => {
   const dir = vault({ "notas/a.md": "corpo", "notas/sub/b.md": "corpo" });
   chmodSync(join(dir, "notas/sub"), 0);

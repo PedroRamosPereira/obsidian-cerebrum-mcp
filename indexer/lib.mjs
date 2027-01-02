@@ -2,7 +2,8 @@
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join, relative, sep } from "node:path";
 import { createHash } from "node:crypto";
-import { parse } from "./frontmatter.mjs";
+import { parse, parseFrontmatter } from "./frontmatter.mjs";
+import { assignNoteContexts, formatFrontmatterContext } from "./embed-context.mjs";
 import { isFullGitHistory, noteUpdatedAt } from "./dates.mjs";
 
 const MAX_TOK = 400, MIN_TOK = 40;
@@ -70,30 +71,36 @@ export function chunk(body) {
   }, []);
 }
 
-export function readChunks(vault, include) {
+export function readChunks(vault, include, { mode = "off", seed } = {}) {
   // pasta ausente viraria "notas apagadas" e os vetores dela sairiam do índice
   const missing = include.filter((top) => !statSync(join(vault, top), { throwIfNoEntry: false })?.isDirectory());
   if (missing.length) throw new Error(`pasta(s) de INCLUDE ausente(s) no vault: ${missing.join(", ")}. Nada foi gravado nem apagado.`);
   const useGitHistory = isFullGitHistory(vault);
-  const chunks = [];
+  const notes = [];
   for (const top of include) {
     for (const file of walk(join(vault, top))) {
       const path = relative(vault, file).split(sep).join("/");
       const raw = readFileSync(file, "utf8").replace(/\r\n/g, "\n");
       const { body, tags } = parse(raw);
       const updatedAt = noteUpdatedAt(vault, path, raw, statSync(file).mtimeMs, useGitHistory);
-      for (const c of chunk(body)) chunks.push({ path, tags, updatedAt, ...c });
+      const { aliases, projeto, tags: allTags } = parseFrontmatter(raw);
+      notes.push({ path, tags, updatedAt, body, context: { aliases, projeto, tags: allTags } });
     }
   }
-  return chunks;
+  const contexts = assignNoteContexts(notes, mode, seed);
+  return notes.flatMap(({ path, tags, updatedAt, body }) => {
+    const context = formatFrontmatterContext(contexts.get(path)); // "" no modo off
+    return chunk(body).map((c) => ({ path, tags, updatedAt, ...(context && { context }), ...c }));
+  });
 }
 
-export const embedText = (c) => `title: ${c.path} > ${c.title || "none"} | text: ${c.text}`;
+// c.context (campos do frontmatter) só existe com EMBED_FRONTMATTER_MODE real ou placebo, e não vai para metadata.text.
+export const embedText = (c) => `title: ${c.path} > ${c.title || "none"} | ${c.context ? `${c.context} | ` : ""}text: ${c.text}`;
 
 // O ID muda quando o conteúdo muda. Se embedText ou toRow mudarem de formato, inclua uma versão aqui,
 // senão os vetores antigos parecem atuais e não são refeitos.
 export const chunkId = (model, c) =>
-  createHash("sha256").update(JSON.stringify([model, c.path, c.title, c.tags, c.text])).digest("hex").slice(0, 32);
+  createHash("sha256").update(JSON.stringify([model, c.path, c.title, c.tags, c.text, ...(c.context ? [c.context] : [])])).digest("hex").slice(0, 32);
 
 // Vectorize limita metadados a 10 KiB (10.240 bytes) por vetor; evita corte em UTF-8 e escape JSON.
 function fitText(meta, text, maxBytes = 10240) {

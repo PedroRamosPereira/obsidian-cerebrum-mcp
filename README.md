@@ -6,7 +6,7 @@ Servidor [Model Context Protocol (MCP)](https://modelcontextprotocol.io/) remoto
 
 ![Arquitetura do obsidian-cerebrum-mcp](./docs/assets/hero.svg)
 
-Construí este projeto para o meu vault pessoal do Obsidian (`obsidian-cerebrum`), para que clientes em nuvem e agentes remotos consigam ler, buscar e editar notas sem depender de um plugin local aberto nem de uma VPS ligada o tempo todo. O código principal tem cerca de 1.200 linhas no total, sem contar testes e avaliação: 940 no Worker (`src/`) e 265 no indexador em Node.js (`indexer/`).
+Construí este projeto para o meu vault pessoal do Obsidian (`obsidian-cerebrum`), para que clientes em nuvem e agentes remotos consigam ler, buscar e editar notas sem depender de um plugin local aberto nem de uma VPS ligada o tempo todo. O código principal tem cerca de 1.350 linhas no total, sem contar testes e avaliação: 940 no Worker (`src/`) e 392 no indexador em Node.js (`indexer/`).
 
 ## Como funciona
 
@@ -51,7 +51,9 @@ O indexador (`indexer/index.mjs`) usa apenas módulos nativos do Node.js (`node:
 
 Os embeddings seguem o formato assimétrico esperado pelo `embeddinggemma-2`: os chunks são enviados em lotes de 16 como `title: {path} > {title} | text: {text}`, enquanto as consultas usam `task: search result | query: {query}`. Antes de gravar, o script confere se o tamanho do lote retornado bate com a entrada e se cada vetor tem 768 dimensões.
 
-O ID de cada chunk são os 32 primeiros caracteres hexadecimais do SHA-256 de modelo, caminho, título, tags e texto. Qualquer mudança em um deles gera um ID novo, e o que não mudou mantém o seu. O script lista os IDs do índice com `wrangler vectorize list-vectors`, gera embeddings só dos que faltam, grava `vectors.ndjson` e só então apaga os antigos, em lotes de 100. Se a geração ou o envio falhar, nada é apagado. Sem nada novo, ele não chama a API de embeddings nem grava, mas ainda remove o que sobrou de notas apagadas. Se nenhum chunk for gerado (por exemplo, em um checkout vazio), aborta antes de tocar no índice.
+Para testar se os campos do frontmatter ajudam a busca, `EMBED_FRONTMATTER_MODE` (ou `--frontmatter-mode`) muda só o texto que vira embedding. O padrão `off` mantém o formato acima. `real` acrescenta `aliases`, `projeto` e todas as tags da nota; `placebo` acrescenta os campos de outra nota, sorteada com `EMBED_PLACEBO_SEED` (padrão `42`), para separar o efeito do conteúdo do efeito de ter mais texto. O trecho devolvido na busca não muda. **Atenção:** `real` e `placebo` refazem todos os vetores de notas com esses campos no índice `obsidian`, o mesmo que o Worker usa, e a próxima execução agendada, em `off`, refaz tudo de novo.
+
+O ID de cada chunk são os 32 primeiros caracteres hexadecimais do SHA-256 de modelo, caminho, título, tags e texto, mais o contexto do frontmatter quando ele está ligado. Qualquer mudança em um deles gera um ID novo, e o que não mudou mantém o seu. O script lista os IDs do índice com `wrangler vectorize list-vectors`, gera embeddings só dos que faltam, grava `vectors.ndjson` e só então apaga os antigos, em lotes de 100. Se a geração ou o envio falhar, nada é apagado. Sem nada novo, ele não chama a API de embeddings nem grava, mas ainda remove o que sobrou de notas apagadas. Se nenhum chunk for gerado (por exemplo, em um checkout vazio), aborta antes de tocar no índice.
 
 ## Estrutura do repositório
 
@@ -73,6 +75,7 @@ obsidian-cerebrum-mcp/
 │   ├── lib.mjs                   # Funções sem rede: leitura do vault, chunker, IDs e metadados
 │   ├── frontmatter.mjs           # Parser de tags do frontmatter
 │   ├── dates.mjs                 # Data de cada nota: último commit, frontmatter ou arquivo
+│   ├── embed-context.mjs         # Campos do frontmatter no texto do embedding (off, real, placebo)
 │   └── *.test.mjs                # Testes do indexador, com índice e embeddings falsos
 ├── eval/
 │   ├── run.mjs                   # npm run eval: recall@5 e MRR contra o Worker publicado
@@ -128,6 +131,9 @@ npm run deploy
 
 # Rodar o indexador localmente contra um checkout do vault
 CLOUDFLARE_ACCOUNT_ID=... CLOUDFLARE_API_TOKEN=... node indexer/index.mjs /caminho/do/vault
+
+# O mesmo, com os campos do frontmatter no embedding (regrava o índice real; veja Detalhes técnicos)
+CLOUDFLARE_ACCOUNT_ID=... CLOUDFLARE_API_TOKEN=... node indexer/index.mjs /caminho/do/vault --frontmatter-mode=real
 
 # Medir a busca do Worker publicado com eval/perguntas.json (recall@5 e MRR; só lê o índice)
 MCP_URL=https://<seu-worker>/mcp MCP_TOKEN=... npm run eval

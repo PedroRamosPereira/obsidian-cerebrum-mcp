@@ -6,7 +6,7 @@ Remote [Model Context Protocol (MCP)](https://modelcontextprotocol.io/) server t
 
 ![obsidian-cerebrum-mcp architecture](./docs/assets/hero.svg)
 
-I built this for my own Obsidian vault (`obsidian-cerebrum`) so cloud clients and remote agents can read, search, and edit notes without keeping a local desktop plugin or VPS running. The whole implementation sits in about 1,200 lines of code, not counting tests and evaluation: 940 in the Cloudflare Worker (`src/`) and 265 in the Node.js indexer (`indexer/`).
+I built this for my own Obsidian vault (`obsidian-cerebrum`) so cloud clients and remote agents can read, search, and edit notes without keeping a local desktop plugin or VPS running. The whole implementation sits in about 1,350 lines of code, not counting tests and evaluation: 940 in the Cloudflare Worker (`src/`) and 392 in the Node.js indexer (`indexer/`).
 
 ## How it works
 
@@ -51,7 +51,9 @@ The indexer (`indexer/index.mjs`) uses only Node.js built-ins (`node:fs`, `node:
 
 Embeddings follow the asymmetric format expected by `embeddinggemma-2`: chunks are sent in batches of 16 as `title: {path} > {title} | text: {text}`, while queries run as `task: search result | query: {query}`. Before upserting, the indexer checks that the returned batch size matches the input and that vectors have 768 dimensions.
 
-Each chunk ID is the first 32 hex characters of the SHA-256 of model, path, title, tags, and text. Changing any of them produces a new ID, and unchanged chunks keep theirs. The script lists the IDs in the index with `wrangler vectorize list-vectors`, embeds only the missing ones, upserts `vectors.ndjson`, and only then deletes the old ones in batches of 100. If embedding or uploading fails, nothing is deleted. With nothing new, it skips the embeddings API and the upsert, but still removes leftovers from deleted notes. If zero chunks are produced (for example, after a broken checkout), it throws before touching Vectorize.
+To test whether frontmatter fields help search, `EMBED_FRONTMATTER_MODE` (or `--frontmatter-mode`) changes only the text that becomes the embedding. The default, `off`, keeps the format above. `real` adds the note's `aliases`, `projeto`, and all its tags; `placebo` adds the fields of another note, picked with `EMBED_PLACEBO_SEED` (default `42`), to separate the effect of the content from the effect of having more text. The chunk returned by search does not change. **Warning:** `real` and `placebo` rebuild every vector of notes with those fields in the `obsidian` index, the same one the Worker uses, and the next scheduled run, in `off`, rebuilds them again.
+
+Each chunk ID is the first 32 hex characters of the SHA-256 of model, path, title, tags, and text, plus the frontmatter context when it is on. Changing any of them produces a new ID, and unchanged chunks keep theirs. The script lists the IDs in the index with `wrangler vectorize list-vectors`, embeds only the missing ones, upserts `vectors.ndjson`, and only then deletes the old ones in batches of 100. If embedding or uploading fails, nothing is deleted. With nothing new, it skips the embeddings API and the upsert, but still removes leftovers from deleted notes. If zero chunks are produced (for example, after a broken checkout), it throws before touching Vectorize.
 
 ## Repository layout
 
@@ -73,6 +75,7 @@ obsidian-cerebrum-mcp/
 │   ├── lib.mjs                   # Network-free functions: vault reader, chunker, IDs, and metadata
 │   ├── frontmatter.mjs           # Frontmatter tag parser
 │   ├── dates.mjs                 # Date of each note: last commit, frontmatter, or file
+│   ├── embed-context.mjs         # Frontmatter fields in the embedding text (off, real, placebo)
 │   └── *.test.mjs                # Indexer tests, with a fake index and fake embeddings
 ├── eval/
 │   ├── run.mjs                   # npm run eval: recall@5 and MRR against the deployed Worker
@@ -128,6 +131,9 @@ npm run deploy
 
 # Run the indexer locally against a vault checkout
 CLOUDFLARE_ACCOUNT_ID=... CLOUDFLARE_API_TOKEN=... node indexer/index.mjs /path/to/vault
+
+# The same, with frontmatter fields in the embedding (rewrites the real index; see Technical details)
+CLOUDFLARE_ACCOUNT_ID=... CLOUDFLARE_API_TOKEN=... node indexer/index.mjs /path/to/vault --frontmatter-mode=real
 
 # Measure the deployed Worker's search with eval/perguntas.json (recall@5 and MRR; read-only)
 MCP_URL=https://<your-worker>/mcp MCP_TOKEN=... npm run eval

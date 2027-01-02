@@ -12,14 +12,13 @@ export function split(text) {
 }
 
 function parseList(fm, key) {
-  const line = fm.match(new RegExp(`^${key}:[ \\t]*(.*)$`, "m"))?.[1]?.trim();
+  const line = clean(fm.match(new RegExp(`^${key}:[ \\t]*(.*)$`, "m"))?.[1] ?? "");
   if (line) {
     if (line.startsWith("[[") && line.endsWith("]]")) return [line];
     if (line.startsWith("[") && line.endsWith("]")) {
       return line.slice(1, -1).split(",").map(clean).filter(Boolean);
     }
-    const val = clean(line);
-    return val ? [val] : [];
+    return [line];
   }
   const block = fm.match(new RegExp(`^${key}:[ \\t]*\\n((?:[ \\t]*-[ \\t]+.*(?:\\n|$))+)`, "m"))?.[1];
   if (block) return block.split("\n").map((l) => clean(l.replace(/^[ \t]*-[ \t]+/, ""))).filter(Boolean);
@@ -47,8 +46,7 @@ export function parse(text) {
 
 // Extrai corpo e metadados úteis para contexto de embedding: tags, aliases e projeto.
 export function parseFrontmatter(text) {
-  const m = text.match(/^---\n([\s\S]*?)\n---\n?/);
-  const fm = m?.[1] ?? "";
+  const { fm } = split(text);
   const { body, tags } = parse(text);
   const aliases = [...new Set(parseList(fm, "aliases"))];
   const projetoList = parseList(fm, "projeto").map(cleanWikilink).filter(Boolean);

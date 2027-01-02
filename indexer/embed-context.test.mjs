@@ -1,7 +1,11 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { parseFrontmatter } from "./frontmatter.mjs";
-import { assignNoteContexts, buildEmbedText, chunkEmbedHash, formatFrontmatterContext, parseFrontmatterMode } from "./embed-context.mjs";
+import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { assignNoteContexts, formatFrontmatterContext, parseFrontmatterMode } from "./embed-context.mjs";
+import { chunkId, embedText, readChunks, toRow } from "./lib.mjs";
 
 test("parseFrontmatter extrai aliases, projeto (wikilink) e todas as tags", () => {
   const md = [
@@ -44,29 +48,6 @@ test("parseFrontmatterMode é desligado por padrão e valida valores", () => {
   assert.throws(() => parseFrontmatterMode("invalido"), /EMBED_FRONTMATTER_MODE inválido/);
 });
 
-test("buildEmbedText mantém formato atual em off e embute frontmatter só no texto embedado em real", () => {
-  const chunk = { path: "projetos/cerebrum-mcp/roadmap.md", title: "Busca", text: "Usar Vectorize." };
-  const ctx = { aliases: ["Roadmap"], projeto: "Cerebrum MCP (cerebrum-mcp)", tags: ["nota-projeto", "cerebrum-mcp"] };
-
-  assert.equal(
-    buildEmbedText(chunk, ctx, "off"),
-    "title: projetos/cerebrum-mcp/roadmap.md > Busca | text: Usar Vectorize.",
-  );
-
-  const real = buildEmbedText(chunk, ctx, "real");
-  assert.equal(
-    real,
-    "title: projetos/cerebrum-mcp/roadmap.md > Busca | aliases: Roadmap | projeto: Cerebrum MCP (cerebrum-mcp) | tags: nota-projeto, cerebrum-mcp | text: Usar Vectorize.",
-  );
-  // o texto bruto do chunk não é mutado
-  assert.equal(chunk.text, "Usar Vectorize.");
-  // sem campos preenchidos, não acrescenta separador vazio
-  assert.equal(
-    buildEmbedText(chunk, { aliases: [], projeto: "", tags: [] }, "real"),
-    "title: projetos/cerebrum-mcp/roadmap.md > Busca | text: Usar Vectorize.",
-  );
-});
-
 test("assignNoteContexts em modo placebo embaralha deterministicamente sem ponto fixo", () => {
   const notes = [
     { path: "a.md", context: { aliases: ["A"], projeto: "pA", tags: ["tA"] } },
@@ -89,17 +70,30 @@ test("assignNoteContexts em modo placebo embaralha deterministicamente sem ponto
   assert.deepEqual(assignedProjetos, ["pA", "pB", "pC", "pD"]);
 });
 
-test("chunkEmbedHash reflete mudanças no frontmatter e no modo mesmo com metadata.text igual", () => {
-  const chunk = { path: "notas/x.md", title: "T", text: "Conteúdo igual" };
-  const metadata = { path: chunk.path, title: chunk.title, folder: "notas", project: "-", tag: "t1", text: chunk.text };
-  const ctxA = { aliases: ["Alfa"], projeto: "p1", tags: ["t1", "t2"] };
-  const ctxB = { aliases: ["Beta"], projeto: "p2", tags: ["t1", "t3"] };
+test("parseFrontmatter aceita BOM, comentário e frontmatter vazio", () => {
+  const parsed = parseFrontmatter("\uFEFF---\naliases: [A, B] # nomes\nprojeto: x # atual\n---\nOi");
+  assert.deepEqual([parsed.aliases, parsed.projeto, parsed.body], [["A", "B"], "x", "Oi"]);
+  assert.deepEqual(parseFrontmatter("---\n---\nprojeto: x\n---\n").projeto, "");
+});
 
-  const hOff = chunkEmbedHash(buildEmbedText(chunk, ctxA, "off"), metadata);
-  const hRealA = chunkEmbedHash(buildEmbedText(chunk, ctxA, "real"), metadata);
-  const hRealB = chunkEmbedHash(buildEmbedText(chunk, ctxB, "real"), metadata);
+test("formatFrontmatterContext junta só os campos preenchidos", () => {
+  assert.equal(formatFrontmatterContext({ aliases: ["A"], projeto: "p", tags: ["t", "t"] }), "aliases: A | projeto: p | tags: t");
+  assert.equal(formatFrontmatterContext({ aliases: [], projeto: "", tags: [] }), "");
+});
 
-  assert.notEqual(hOff, hRealA);
-  assert.notEqual(hRealA, hRealB);
-  assert.equal(formatFrontmatterContext(ctxA), "aliases: Alfa | projeto: p1 | tags: t1, t2");
+test("o contexto entra no texto do embedding e no ID, mas não no trecho devolvido; em off nada muda", () => {
+  const dir = mkdtempSync(join(tmpdir(), "contexto-"));
+  mkdirSync(join(dir, "notas"));
+  for (const n of ["a", "b"]) writeFileSync(join(dir, `notas/${n}.md`), `---\naliases: [Alias ${n}]\ntags: [t, t]\n---\ncorpo`);
+  const read = (opts) => readChunks(dir, ["notas"], opts).sort((x, y) => x.path.localeCompare(y.path))[0];
+  const off = read(), real = read({ mode: "real" }), placebo = read({ mode: "placebo", seed: "42" });
+
+  assert.deepEqual(off, read({ mode: "off" }));
+  assert.equal("context" in off, false);
+  assert.deepEqual(off.tags, ["t", "t"]); // as tags que entram no ID continuam como parse() as lê
+  assert.equal(embedText(off), "title: notas/a.md > none | text: corpo");
+  assert.equal(embedText(real), "title: notas/a.md > none | aliases: Alias a | tags: t | text: corpo");
+  assert.equal(embedText(placebo), "title: notas/a.md > none | aliases: Alias b | tags: t | text: corpo");
+  assert.equal(new Set([off, real, placebo].map((c) => chunkId("m", c))).size, 3);
+  assert.deepEqual(toRow("id", real, []), toRow("id", off, []));
 });

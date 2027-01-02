@@ -27,16 +27,6 @@ export function formatFrontmatterContext(ctx) {
   return parts.join(" | ");
 }
 
-// Monta exclusivamente o texto que vira vetor. O trecho devolvido nas buscas (`metadata.text`)
-// permanece sempre o texto bruto do chunk, sem prefixos de frontmatter.
-export function buildEmbedText({ path, title, text }, ctx, mode = "off") {
-  const prefix = `title: ${path} > ${title || "none"}`;
-  if (mode === "off") return `${prefix} | text: ${text}`;
-  const fm = formatFrontmatterContext(ctx);
-  if (!fm) return `${prefix} | text: ${text}`;
-  return `${prefix} | ${fm} | text: ${text}`;
-}
-
 function makePrng(seed) {
   const digest = createHash("sha256").update(String(seed)).digest();
   let state = digest.readUInt32BE(0) || 1;
@@ -85,10 +75,4 @@ export function assignNoteContexts(notes, mode = "off", seed = "42") {
   }
 
   throw new Error(`Modo desconhecido: ${mode}`);
-}
-
-// Hash determinístico do chunk que inclui o texto efetivamente embedado (compatível com o
-// reindex incremental do PR #20: mudar frontmatter ou modo invalida o hash do chunk).
-export function chunkEmbedHash(embedText, metadata) {
-  return createHash("sha1").update(JSON.stringify({ embedText, metadata })).digest("hex");
 }

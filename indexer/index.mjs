@@ -1,9 +1,14 @@
-// uso: node indexer/index.mjs <pasta-do-vault>   (Node 20+, sem dependências)
+// uso: node indexer/index.mjs <pasta-do-vault> [--frontmatter-mode=off|real|placebo] [--placebo-seed=42]   (Node 20+, sem dependências)
 import { writeFileSync } from "node:fs";
 import { execFileSync } from "node:child_process";
+import { parseFrontmatterMode } from "./embed-context.mjs";
 import { chunkId, embedText, readChunks, toRow } from "./lib.mjs";
 
-const VAULT = process.argv[2];
+const args = process.argv.slice(2);
+const flag = (name) => args.find((a) => a.startsWith(`--${name}=`))?.slice(name.length + 3);
+const VAULT = args.find((a) => !a.startsWith("--"));
+const MODE = parseFrontmatterMode(flag("frontmatter-mode") ?? process.env.EMBED_FRONTMATTER_MODE);
+const SEED = flag("placebo-seed") ?? process.env.EMBED_PLACEBO_SEED ?? "42";
 const INDEX = "obsidian";
 const MODEL = "@cf/google/embeddinggemma-2";
 const INCLUDE = ["projetos", "estudos", "notas"]; // linkedin/ fica fora até você decidir
@@ -42,7 +47,7 @@ async function embed(texts) {
 
 if (!VAULT) throw new Error("uso: node indexer/index.mjs <pasta-do-vault>");
 // por ID: trechos idênticos na mesma nota viram um vetor só
-const chunks = new Map(readChunks(VAULT, INCLUDE).map((c) => [chunkId(MODEL, c), c]));
+const chunks = new Map(readChunks(VAULT, INCLUDE, { mode: MODE, seed: SEED }).map((c) => [chunkId(MODEL, c), c]));
 
 // trava contra clone vazio: sem isso a limpeza abaixo apagaria o índice inteiro
 if (!chunks.size) throw new Error("nenhum chunk gerado, abortando");
@@ -68,4 +73,4 @@ if (rows.length) {
 for (let i = 0; i < stale.length; i += 100)
   vectorize("delete-vectors", ["--ids", ...stale.slice(i, i + 100)], { stdio: "inherit" });
 
-console.log(`${rows.length} chunks novos gravados, ${chunks.size - rows.length} sem mudança, ${stale.length} removidos`);
+console.log(`${rows.length} chunks novos gravados, ${chunks.size - rows.length} sem mudança, ${stale.length} removidos (frontmatter: ${MODE})`);

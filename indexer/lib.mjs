@@ -3,6 +3,7 @@ import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join, relative, sep } from "node:path";
 import { createHash } from "node:crypto";
 import { parse } from "./frontmatter.mjs";
+import { isFullGitHistory, noteUpdatedAt } from "./dates.mjs";
 
 const MAX_TOK = 400, MIN_TOK = 40;
 const tok = (s) => Math.max(1, Math.round(s.length / 3.5));
@@ -73,12 +74,15 @@ export function readChunks(vault, include) {
   // pasta ausente viraria "notas apagadas" e os vetores dela sairiam do índice
   const missing = include.filter((top) => !statSync(join(vault, top), { throwIfNoEntry: false })?.isDirectory());
   if (missing.length) throw new Error(`pasta(s) de INCLUDE ausente(s) no vault: ${missing.join(", ")}. Nada foi gravado nem apagado.`);
+  const useGitHistory = isFullGitHistory(vault);
   const chunks = [];
   for (const top of include) {
     for (const file of walk(join(vault, top))) {
       const path = relative(vault, file).split(sep).join("/");
-      const { body, tags } = parse(readFileSync(file, "utf8").replace(/\r\n/g, "\n"));
-      for (const c of chunk(body)) chunks.push({ path, tags, ...c });
+      const raw = readFileSync(file, "utf8").replace(/\r\n/g, "\n");
+      const { body, tags } = parse(raw);
+      const updatedAt = noteUpdatedAt(vault, path, raw, statSync(file).mtimeMs, useGitHistory);
+      for (const c of chunk(body)) chunks.push({ path, tags, updatedAt, ...c });
     }
   }
   return chunks;
@@ -111,6 +115,7 @@ export function toRow(id, c, values) {
     folder: parts[0],
     project: parts[0] === "projetos" && parts.length > 2 ? parts[1] : "-",
     tag: c.tags[0] ?? "-",
+    ...(c.updatedAt && { updated_at: c.updatedAt }),
   };
   return { id, values, metadata: { ...meta, text: fitText(meta, c.text) } };
 }

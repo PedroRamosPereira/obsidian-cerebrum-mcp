@@ -6,7 +6,7 @@ Servidor [Model Context Protocol (MCP)](https://modelcontextprotocol.io/) remoto
 
 ![Arquitetura do obsidian-cerebrum-mcp](./docs/assets/hero.svg)
 
-Construí este projeto para o meu vault pessoal do Obsidian (`obsidian-cerebrum`), para que clientes em nuvem e agentes remotos consigam ler, buscar e editar notas sem depender de um plugin local aberto nem de uma VPS ligada o tempo todo. O código principal tem cerca de 1.350 linhas no total, sem contar testes e avaliação: 975 no Worker (`src/`) e 392 no indexador em Node.js (`indexer/`).
+Construí este projeto para o meu vault pessoal do Obsidian (`obsidian-cerebrum`), para que clientes em nuvem e agentes remotos consigam ler, buscar e editar notas sem depender de um plugin local aberto nem de uma VPS ligada o tempo todo. O código principal tem cerca de 1.400 linhas no total, sem contar testes e avaliação: 1.030 no Worker (`src/`) e 392 no indexador em Node.js (`indexer/`).
 
 ## Como funciona
 
@@ -15,7 +15,7 @@ As requisições chegam em `/mcp` no Cloudflare Worker e seguem por um de dois c
 - Leituras e escritas diretas (`get_note`, `list_notes`, `create_note`, `edit_note`, `append_note`) falam direto com a API REST do GitHub (`contents` e `git/trees`) na branch `main`. As leituras sempre trazem o arquivo atual, e as escritas geram commits com prefixo `mcp:`.
 - A busca semântica (`search_notes`) gera o embedding da consulta na borda via Workers AI (`@cf/google/embeddinggemma-2`, 768 dimensões) e consulta o índice `obsidian` no Cloudflare Vectorize.
 
-A atualização do índice roda fora do caminho de requisição, em `.github/workflows/indexar.yml`. A cada duas horas (`17 */2 * * *`) ou sob disparo manual (`workflow_dispatch`), o GitHub Actions faz checkout do vault privado com Node 22, executa `indexer/index.mjs`, gera embeddings só dos trechos novos ou alterados, envia esses vetores para o Vectorize e depois remove os que não existem mais no vault.
+A atualização do índice roda fora do caminho de requisição, em `.github/workflows/indexar.yml`. A cada duas horas (`17 */2 * * *`), sob disparo manual (`workflow_dispatch`) ou quando recebe o evento `vault-updated` (`repository_dispatch`), o GitHub Actions faz checkout do vault privado com Node 22, executa `indexer/index.mjs`, gera embeddings só dos trechos novos ou alterados, envia esses vetores para o Vectorize e depois remove os que não existem mais no vault.
 
 ## Ferramentas MCP
 
@@ -47,6 +47,8 @@ Com `ENABLE_RERANK` ligado, `search_notes` busca 20 trechos no Vectorize, envia 
 
 Com `ENABLE_BOOST` ligado, `search_notes` soma ao score um bônus da pasta e outro da data da nota (`updated_at`) e mostra o score já somado. A data vem do último commit que tocou a nota; sem o histórico completo do Git, vem de `updated` ou `created` no frontmatter e, por fim, da data do arquivo. Ela fica só nos metadados e não entra no ID do trecho. Por isso um trecho que não mudou mantém a data de quando foi gravado, e os vetores gravados antes desta versão ficam sem o bônus de data até serem refeitos.
 
+Para o índice atualizar logo depois de um push no vault, copie `docs/vault-dispatch.yml` para o repositório do vault e cadastre lá o secret `INDEXER_DISPATCH_PAT`, um token fine-grained com `Contents: Read and write` só neste repositório. Notas gravadas pelo Worker também são commits no vault e passam pelo mesmo caminho. Quem preferir não mexer no vault pode definir `INDEX_DISPATCH_REPO`: o Worker então envia o evento depois de cada gravação, com o secret `INDEX_DISPATCH_TOKEN` ou, na falta dele, com `GH_TOKEN`. Usar os dois juntos só repete o pedido. As execuções da Action entram em fila, uma por vez.
+
 O indexador (`indexer/index.mjs`) usa apenas módulos nativos do Node.js (`node:fs`, `node:path`, `node:crypto`, `node:child_process` e `fetch`) e delega as operações no Vectorize para `npx wrangler vectorize`. Ele percorre `projetos/`, `estudos/` e `notas/`, deixando `linkedin/` e outras pastas da raiz de fora, e pula as mesmas pastas de configuração que `okPath()` bloqueia, em qualquer nível. Se uma dessas três pastas não existir no checkout, o script aborta com erro antes de qualquer gravação, para que uma pasta renomeada ou ausente não apague os vetores dela. O corte do Markdown respeita títulos de `H1` a `H3` e acompanha blocos de código cercados por crases ou `~~~` para que comentários com `#` dentro de código não quebrem seções. Os parágrafos são agrupados entre 40 e 400 tokens estimados (`caracteres / 3.5`), juntando trechos curtos ao bloco anterior quando cabem no limite.
 
 Os embeddings seguem o formato assimétrico esperado pelo `embeddinggemma-2`: os chunks são enviados em lotes de 16 como `title: {path} > {title} | text: {text}`, enquanto as consultas usam `task: search result | query: {query}`. Antes de gravar, o script confere se o tamanho do lote retornado bate com a entrada e se cada vetor tem 768 dimensões.
@@ -64,6 +66,7 @@ obsidian-cerebrum-mcp/
 │   ├── annotations.ts            # Dicas de cada ferramenta (somente leitura, destrutiva)
 │   ├── auth.ts                   # Quem pode entrar: token completo ou só de leitura
 │   ├── boost.ts                  # search_notes: bônus opcional por pasta e data, sem rede
+│   ├── dispatch.ts               # Pedido de indexação depois de gravar uma nota, sem rede
 │   ├── env.d.ts                  # Tipos das variáveis opcionais
 │   ├── links.ts                  # get_links: wikilinks e backlinks, sem rede
 │   ├── mcp-config.ts             # Tempos de cache do MCP 2026-07-28
@@ -86,8 +89,9 @@ obsidian-cerebrum-mcp/
 ├── test/
 │   └── *.test.ts                 # Testes do Worker: caminhos, anotações, cache, links, mudanças recentes, recursos, prompts e busca
 ├── docs/assets/hero.svg          # Diagrama da arquitetura
+├── docs/vault-dispatch.yml       # Workflow opcional para o repositório do vault: avisa o indexador a cada push
 ├── .github/workflows/
-│   ├── indexar.yml               # Sincronização agendada do vault (cron: 17 */2 * * * e workflow_dispatch)
+│   ├── indexar.yml               # Sincronização agendada do vault (cron: 17 */2 * * *, workflow_dispatch e repository_dispatch)
 │   └── testes.yml                # Typecheck e testes em PRs e em push na master
 ├── wrangler.jsonc                # Bindings do Worker (AI, Vectorize "obsidian", variáveis do repo)
 ├── worker-configuration.d.ts     # Tipos dos bindings, gerados pelo wrangler
@@ -100,7 +104,7 @@ obsidian-cerebrum-mcp/
 
 O repositório foi feito para um único vault pessoal e aceita algumas limitações:
 
-- O índice de busca tem consistência eventual. Notas criadas ou editadas aparecem na hora em `get_note` e `list_notes`, mas só entram em `search_notes` na próxima execução da Action (a cada duas horas) ou em um disparo manual.
+- O índice de busca tem consistência eventual. Notas criadas ou editadas aparecem na hora em `get_note` e `list_notes`, mas só entram em `search_notes` na próxima execução da Action (a cada duas horas), em um disparo manual ou poucos minutos depois do push, se o vault tiver o workflow de `docs/vault-dispatch.yml`.
 - O parser de frontmatter (`indexer/frontmatter.mjs`) lê `tags: [a, b]` em uma linha e listas YAML em bloco (`tags:` seguido de `- a`), mas o indexador grava só a primeira tag em `metadata.tag`.
 - Os vetores novos de cada execução vão em um único `vectors.ndjson`. Se houver mais de cerca de 5.000 chunks novos de uma vez, será preciso dividir o envio em vários arquivos.
 - As ferramentas de escrita fazem commit direto na `main`, usando o histórico do Git como registro e reversão. `okPath()` restringe `get_note`, `get_links` e as escritas a notas `.md` fora das pastas de configuração, e `ALLOWED_READ_FOLDERS` restringe só a leitura de conteúdo. As escritas não usam essa lista, `recent_changes` mostra caminhos fora dela, e `list_notes` não aplica filtro nenhum e lista todos os `.md` da árvore de `GITHUB_REF`.
@@ -119,6 +123,7 @@ Variáveis opcionais do Worker, também em `wrangler.jsonc`:
 | `ENABLE_BOOST` | `false` | Com `true`, `search_notes` soma um bônus por pasta e por data ao score de 20 trechos e refaz a ordem |
 | `BOOST_FOLDER_WEIGHTS` | ausente (`projetos:0.05,estudos:0.02,notas:0.01`) | Bônus de cada pasta; só vale com `ENABLE_BOOST` |
 | `BOOST_RECENCY_WEIGHT` | ausente (`0.05`) | Bônus máximo de uma nota alterada hoje; cai com uma constante de 30 dias |
+| `INDEX_DISPATCH_REPO` | ausente | Repositório (`dono/nome`) cuja Action de indexação o Worker avisa depois de gravar uma nota; desnecessário com o workflow do vault |
 
 ```bash
 # Validar tipos do Worker

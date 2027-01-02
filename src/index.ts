@@ -6,6 +6,7 @@ import { formatRecentChanges, normalizeSince, summarizeChanges, type CommitDetai
 import { okPath, okReadPath, parseAllowedFolders } from "./paths.js";
 import { authenticate, READ_ONLY_ERROR } from "./auth.js";
 import { applyBoost, isBoostEnabled, parseFolderWeights } from "./boost.js";
+import { buildDispatchRequest } from "./dispatch.js";
 import { applyRerank, buildRerankContexts, isRerankEnabled, RERANK_MODEL, type RerankResponse } from "./rerank.js";
 import { registerVaultPrompts, registerVaultResources } from "./resources-prompts.js";
 import { buildCacheHints } from "./mcp-config.js";
@@ -42,6 +43,25 @@ async function current(path: string) {
   return { body: unb64(j.content), sha: j.sha };
 }
 
+// Avisa a Action de indexação, se INDEX_DISPATCH_REPO estiver definido. A nota já foi gravada: nada aqui vira erro.
+async function requestReindex(path: string) {
+  const req = buildDispatchRequest({
+    githubApi: env.GITHUB_API,
+    dispatchRepo: env.INDEX_DISPATCH_REPO,
+    token: env.INDEX_DISPATCH_TOKEN ?? env.GH_TOKEN,
+    path,
+  });
+  if (!req) return "O índice de busca atualiza na próxima execução da Action.";
+  try {
+    const r = await fetch(req.url, req.init);
+    return r.ok
+      ? "A atualização do índice de busca foi pedida e leva alguns minutos."
+      : `Aviso: não deu para pedir a atualização do índice (HTTP ${r.status}); ela acontece na próxima execução agendada.`;
+  } catch {
+    return "Aviso: erro de rede ao pedir a atualização do índice; ela acontece na próxima execução agendada.";
+  }
+}
+
 // commit direto na branch; o sha faz o GitHub recusar (409/422) se a nota mudou desde a leitura
 async function commit(path: string, content: string, sha: string | undefined, msg: string) {
   const r = await gh(`contents/${enc(path)}`, J, {
@@ -50,7 +70,7 @@ async function commit(path: string, content: string, sha: string | undefined, ms
   });
   if (!r.ok) return fail(`GitHub respondeu ${r.status} ao gravar ${path}: ${(await r.text()).slice(0, 200)}`);
   const j = (await r.json()) as { commit: { html_url: string } };
-  return text(`Commit feito: ${j.commit.html_url}\nO índice de busca atualiza na próxima execução da Action.`);
+  return text(`Commit feito: ${j.commit.html_url}\n${await requestReindex(path)}`);
 }
 
 function createServer(readOnly = false) {

@@ -20,6 +20,7 @@
 		"GITHUB_REF": "main",
 		"GITHUB_API": "https://api.github.com",
 		"ALLOWED_READ_FOLDERS": "projetos,estudos,notas",
+		"TAG_METADATA_SLOTS": "tag,tag2,tag3",
 		"ENABLE_RERANK": "false",
 		"ENABLE_BOOST": "false"
 	}

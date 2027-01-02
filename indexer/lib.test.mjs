@@ -78,7 +78,7 @@ test("embedText e toRow montam o texto e os metadados do vetor", () => {
   const { id, values, metadata } = toRow("id1", c, [1]);
   assert.equal(id, "id1");
   assert.deepEqual(values, [1]);
-  assert.deepEqual(metadata, { path: "projetos/x/n.md", title: "", folder: "projetos", project: "x", tag: "-", text: "corpo" });
+  assert.deepEqual(metadata, { path: "projetos/x/n.md", title: "", folder: "projetos", project: "x", tag: "-", tag2: "-", tag3: "-", tags: "-", text: "corpo" });
   assert.equal(toRow("id1", { ...c, path: "projetos/solta.md" }, []).metadata.project, "-");
 });
 

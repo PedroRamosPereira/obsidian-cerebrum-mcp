@@ -1,8 +1,13 @@
 name: indexar-vault
 on:
   workflow_dispatch:
+  repository_dispatch:
+    types: [vault-updated]
   schedule:
     - cron: "17 */2 * * *"
+concurrency:
+  group: indexar-vault
+  cancel-in-progress: false
 jobs:
   index:
     runs-on: ubuntu-latest

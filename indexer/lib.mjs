@@ -7,8 +7,12 @@ import { parse } from "./frontmatter.mjs";
 const MAX_TOK = 400, MIN_TOK = 40;
 const tok = (s) => Math.max(1, Math.round(s.length / 3.5));
 
+// As mesmas pastas que okPath() bloqueia no Worker: aqui elas também não entram no índice.
+const SKIP_DIRS = new Set([".obsidian", ".claude", ".claudian", ".agents", ".git", ".github"]);
+
 function* walk(dir) {
   for (const e of readdirSync(dir, { withFileTypes: true })) {
+    if (e.isDirectory() && SKIP_DIRS.has(e.name.toLowerCase())) continue;
     const p = join(dir, e.name);
     if (e.isDirectory()) yield* walk(p);
     else if (e.isFile() && e.name.endsWith(".md")) yield p;

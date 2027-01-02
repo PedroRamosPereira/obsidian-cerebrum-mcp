@@ -6,7 +6,7 @@ Remote [Model Context Protocol (MCP)](https://modelcontextprotocol.io/) server t
 
 ![obsidian-cerebrum-mcp architecture](./docs/assets/hero.svg)
 
-I built this for my own Obsidian vault (`obsidian-cerebrum`) so cloud clients and remote agents can read, search, and edit notes without keeping a local desktop plugin or VPS running. The whole implementation sits in about 800 lines of code, not counting tests and evaluation: 587 in the Cloudflare Worker (`src/`) and 204 in the Node.js indexer (`indexer/`).
+I built this for my own Obsidian vault (`obsidian-cerebrum`) so cloud clients and remote agents can read, search, and edit notes without keeping a local desktop plugin or VPS running. The whole implementation sits in about 800 lines of code, not counting tests and evaluation: 611 in the Cloudflare Worker (`src/`) and 204 in the Node.js indexer (`indexer/`).
 
 ## How it works
 
@@ -36,7 +36,7 @@ The server registers eight tools on `/mcp` using `@modelcontextprotocol/server`,
 
 Authentication on `/mcp` checks `Authorization: Bearer <MCP_TOKEN>` with `crypto.subtle.timingSafeEqual` over UTF-8 byte arrays. If `MCP_TOKEN` is missing or empty, the Worker returns `401 Unauthorized` to every request so a misconfigured deployment cannot accept `Bearer undefined`.
 
-Write tools avoid full-file rewrites and silent overwrites. `okPath()` rejects anything that does not end in `.md`, starts with `/`, contains `\`, contains empty segments or `..`, or goes through config directories at any level (`.obsidian`, `.claude`, `.claudian`, `.agents`, `.git`, `.github`). Every path segment is encoded with `encodeURIComponent`, and file contents use UTF-8 safe base64 encoding so Portuguese accents and spaces round-trip properly. For updates, `edit_note` aborts unless `old_text` appears once in the note, and both `edit_note` and `append_note` send the current blob `sha` to `PUT /contents` so GitHub rejects concurrent edits with `409` or `422`.
+Write tools avoid full-file rewrites and silent overwrites. `okPath()` rejects anything that does not end in `.md`, starts with `/`, contains `\`, contains empty segments or `..`, or goes through config directories at any level (`.obsidian`, `.claude`, `.claudian`, `.agents`, `.git`, `.github`). Every path segment is encoded with `encodeURIComponent`, and file contents use UTF-8 safe base64 encoding so Portuguese accents and spaces round-trip properly. The optional `ALLOWED_READ_FOLDERS` variable further limits which folders `get_note` and `get_links` can read content from; without it, or with `*`, only `okPath()` applies. For updates, `edit_note` aborts unless `old_text` appears once in the note, and both `edit_note` and `append_note` send the current blob `sha` to `PUT /contents` so GitHub rejects concurrent edits with `409` or `422`.
 
 The indexer (`indexer/index.mjs`) uses only Node.js built-ins (`node:fs`, `node:path`, `node:crypto`, `node:child_process`, native `fetch`) and delegates Vectorize writes to `npx wrangler vectorize`. It walks `projetos/`, `estudos/`, and `notas/`, leaving `linkedin/` and other root folders out, and skips the same config directories `okPath()` blocks, at any level. If any of those three folders is missing from the checkout, the script aborts with an error before writing anything, so a renamed or missing folder cannot wipe its vectors. Markdown is split on `H1` to `H3` headings while tracking backtick and `~~~` code fences so `#` comments inside code blocks do not break sections. Paragraphs are grouped into chunks of 40 to 400 estimated tokens (`chars / 3.5`), merging short trailing pieces into the previous chunk when they fit.
 
@@ -51,10 +51,10 @@ obsidian-cerebrum-mcp/
 ├── src/
 │   ├── index.ts                  # Cloudflare Worker: Bearer auth, 8 MCP tools, GitHub + Vectorize calls
 │   ├── annotations.ts            # Hints for each tool (read-only, destructive)
-│   ├── env.d.ts                  # Types for the optional cache variables
+│   ├── env.d.ts                  # Types for the optional variables
 │   ├── links.ts                  # get_links: wikilinks and backlinks, network-free
 │   ├── mcp-config.ts             # MCP 2026-07-28 cache lifetimes
-│   ├── paths.ts                  # okPath(): which paths can be read and written
+│   ├── paths.ts                  # okPath() and okReadPath(): which paths can be read and written
 │   └── recent-changes.ts         # recent_changes: commit summary, network-free
 ├── indexer/
 │   ├── index.mjs                 # Lists IDs, embeds what is new, upserts, and cleans up the index
@@ -86,12 +86,18 @@ This repository is tuned for a single personal vault and accepts a few trade-off
 - Search results are eventually consistent. New or edited notes show up immediately in `get_note` and `list_notes`, while `search_notes` picks them up after the next scheduled Action run (every two hours) or a manual trigger.
 - The frontmatter parser (`indexer/frontmatter.mjs`) reads inline single-line `tags: [a, b]` and YAML block lists (`tags:` followed by `- a`), but the indexer stores only the first tag in `metadata.tag`.
 - The indexer writes each run's new vectors into a single `vectors.ndjson` file. More than roughly 5,000 new chunks at once would need batched upload files.
-- Write tools commit directly to `main`, relying on Git history for review and rollback. `okPath()` limits `get_note` and the write tools to `.md` notes outside the config directories, while `list_notes` does not apply that filter and lists every `.md` in the `GITHUB_REF` tree.
+- Write tools commit directly to `main`, relying on Git history for review and rollback. `okPath()` limits `get_note`, `get_links`, and the write tools to `.md` notes outside the config directories, and `ALLOWED_READ_FOLDERS` limits only content reads. Write tools ignore that list, `recent_changes` shows paths outside it, and `list_notes` applies no filter at all and lists every `.md` in the `GITHUB_REF` tree.
 - `eval/perguntas.json` holds a single sample question, so the output of `npm run eval` says nothing about search quality yet. The script asks `search_notes` for 20 chunks, the tool's maximum, and counts distinct notes: an expected note missing from them scores zero in MRR.
 
 ## Setup and commands
 
 The Worker expects two secrets (`MCP_TOKEN` and `GH_TOKEN`) and three public vars defined in `wrangler.jsonc` (`GITHUB_REPO`, `GITHUB_REF`, `GITHUB_API`). The GitHub Actions workflow expects `VAULT_PAT` (read access to the vault repo), `CLOUDFLARE_ACCOUNT_ID`, and `CLOUDFLARE_API_TOKEN`.
+
+Optional Worker variables, also in `wrangler.jsonc`:
+
+| Variable | Value in this repo | Effect |
+| :--- | :--- | :--- |
+| `ALLOWED_READ_FOLDERS` | `projetos,estudos,notas` | Folders `get_note` and `get_links` can read content from |
 
 ```bash
 # Type-check the Worker

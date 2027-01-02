@@ -3,7 +3,7 @@ import { createMcpHandler } from "agents/mcp/server";
 import { env } from "cloudflare:workers";
 import { z } from "zod";
 import { formatRecentChanges, normalizeSince, summarizeChanges, type CommitDetail } from "./recent-changes.js";
-import { okPath } from "./paths.js";
+import { okPath, okReadPath, parseAllowedFolders } from "./paths.js";
 import { buildCacheHints } from "./mcp-config.js";
 import { TOOL_ANNOTATIONS } from "./annotations.js";
 import { extractWikilinks, findBacklinks, formatLinksResult, prioritizeCandidates, resolveWikilink } from "./links.js";
@@ -19,6 +19,9 @@ const gh = (path: string, accept: string, init: RequestInit = {}) =>
 
 const J = "application/vnd.github+json";
 const fail = (t: string) => ({ isError: true, ...text(t) });
+
+// ALLOWED_READ_FOLDERS limita de quais pastas o conteúdo das notas pode sair; escrita usa só okPath
+const canRead = (p: string) => okReadPath(p, parseAllowedFolders(env.ALLOWED_READ_FOLDERS));
 
 const enc = (p: string) => p.split("/").map(encodeURIComponent).join("/"); // há nomes com espaço e acento
 const b64 = (s: string) => btoa(Array.from(new TextEncoder().encode(s), (b) => String.fromCharCode(b)).join(""));
@@ -91,7 +94,7 @@ function createServer() {
       inputSchema: { path: z.string() },
     },
     async ({ path }) => {
-      if (!okPath(path)) return fail(`Caminho não permitido: ${path}`);
+      if (!canRead(path)) return fail(`Caminho não permitido: ${path}`);
       const r = await gh(`contents/${enc(path)}?ref=${env.GITHUB_REF}`, "application/vnd.github.raw+json");
       return r.ok ? text(await r.text()) : { isError: true, ...text(`GitHub respondeu ${r.status} para ${path}`) };
     },
@@ -109,7 +112,7 @@ function createServer() {
       },
     },
     async ({ path, folder }) => {
-      if (!okPath(path)) return fail(`Caminho não permitido: ${path}`);
+      if (!canRead(path)) return fail(`Caminho não permitido: ${path}`);
       const [noteRes, treeRes] = await Promise.all([
         gh(`contents/${enc(path)}?ref=${env.GITHUB_REF}`, "application/vnd.github.raw+json"),
         gh(`git/trees/${env.GITHUB_REF}?recursive=1`, J),
@@ -126,7 +129,7 @@ function createServer() {
         resolved: resolveWikilink(target, allPaths, path),
       }));
 
-      const { candidates, total, truncated } = prioritizeCandidates(path, allPaths, folder, 40);
+      const { candidates, total, truncated } = prioritizeCandidates(path, allPaths.filter(canRead), folder, 40);
       const scannedNotes: { path: string; body: string }[] = [];
       for (let i = 0; i < candidates.length; i += 8) {
         const batch = candidates.slice(i, i + 8);

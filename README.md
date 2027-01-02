@@ -6,7 +6,7 @@ Servidor [Model Context Protocol (MCP)](https://modelcontextprotocol.io/) remoto
 
 ![Arquitetura do obsidian-cerebrum-mcp](./docs/assets/hero.svg)
 
-Construí este projeto para o meu vault pessoal do Obsidian (`obsidian-cerebrum`), para que clientes em nuvem e agentes remotos consigam ler, buscar e editar notas sem depender de um plugin local aberto nem de uma VPS ligada o tempo todo. O código principal tem cerca de 800 linhas no total, sem contar testes e avaliação: 587 no Worker (`src/`) e 204 no indexador em Node.js (`indexer/`).
+Construí este projeto para o meu vault pessoal do Obsidian (`obsidian-cerebrum`), para que clientes em nuvem e agentes remotos consigam ler, buscar e editar notas sem depender de um plugin local aberto nem de uma VPS ligada o tempo todo. O código principal tem cerca de 800 linhas no total, sem contar testes e avaliação: 611 no Worker (`src/`) e 204 no indexador em Node.js (`indexer/`).
 
 ## Como funciona
 
@@ -36,7 +36,7 @@ O servidor registra oito ferramentas em `/mcp` usando `@modelcontextprotocol/ser
 
 A autenticação em `/mcp` valida `Authorization: Bearer <MCP_TOKEN>` usando `crypto.subtle.timingSafeEqual` sobre bytes UTF-8. Se `MCP_TOKEN` não estiver definido, o Worker responde `401 Unauthorized` para qualquer requisição, para impedir que uma variável ausente deixe passar `Bearer undefined`.
 
-As ferramentas de escrita evitam reescrever arquivos inteiros e previnem sobrescrita silenciosa. A função `okPath()` bloqueia caminhos que não terminam em `.md`, começam com `/`, contêm `\`, têm segmentos vazios ou `..`, ou passam, em qualquer nível, por pastas de configuração (`.obsidian`, `.claude`, `.claudian`, `.agents`, `.git`, `.github`). Cada segmento do caminho passa por `encodeURIComponent`, e o conteúdo usa conversão base64 compatível com UTF-8 para lidar com espaços e acentos em português. Em atualizações, `edit_note` aborta se `old_text` não aparecer exatamente uma vez no arquivo, e tanto `edit_note` quanto `append_note` enviam o `sha` atual do blob no `PUT /contents` para que o GitHub recuse edições concorrentes com `409` ou `422`.
+As ferramentas de escrita evitam reescrever arquivos inteiros e previnem sobrescrita silenciosa. A função `okPath()` bloqueia caminhos que não terminam em `.md`, começam com `/`, contêm `\`, têm segmentos vazios ou `..`, ou passam, em qualquer nível, por pastas de configuração (`.obsidian`, `.claude`, `.claudian`, `.agents`, `.git`, `.github`). Cada segmento do caminho passa por `encodeURIComponent`, e o conteúdo usa conversão base64 compatível com UTF-8 para lidar com espaços e acentos em português. A variável opcional `ALLOWED_READ_FOLDERS` limita ainda de quais pastas `get_note` e `get_links` podem ler o conteúdo; sem ela, ou com `*`, vale só `okPath()`. Em atualizações, `edit_note` aborta se `old_text` não aparecer exatamente uma vez no arquivo, e tanto `edit_note` quanto `append_note` enviam o `sha` atual do blob no `PUT /contents` para que o GitHub recuse edições concorrentes com `409` ou `422`.
 
 O indexador (`indexer/index.mjs`) usa apenas módulos nativos do Node.js (`node:fs`, `node:path`, `node:crypto`, `node:child_process` e `fetch`) e delega as operações no Vectorize para `npx wrangler vectorize`. Ele percorre `projetos/`, `estudos/` e `notas/`, deixando `linkedin/` e outras pastas da raiz de fora, e pula as mesmas pastas de configuração que `okPath()` bloqueia, em qualquer nível. Se uma dessas três pastas não existir no checkout, o script aborta com erro antes de qualquer gravação, para que uma pasta renomeada ou ausente não apague os vetores dela. O corte do Markdown respeita títulos de `H1` a `H3` e acompanha blocos de código cercados por crases ou `~~~` para que comentários com `#` dentro de código não quebrem seções. Os parágrafos são agrupados entre 40 e 400 tokens estimados (`caracteres / 3.5`), juntando trechos curtos ao bloco anterior quando cabem no limite.
 
@@ -51,10 +51,10 @@ obsidian-cerebrum-mcp/
 ├── src/
 │   ├── index.ts                  # Cloudflare Worker: auth Bearer, 8 ferramentas MCP, GitHub + Vectorize
 │   ├── annotations.ts            # Dicas de cada ferramenta (somente leitura, destrutiva)
-│   ├── env.d.ts                  # Tipos das variáveis opcionais de cache
+│   ├── env.d.ts                  # Tipos das variáveis opcionais
 │   ├── links.ts                  # get_links: wikilinks e backlinks, sem rede
 │   ├── mcp-config.ts             # Tempos de cache do MCP 2026-07-28
-│   ├── paths.ts                  # okPath(): quais caminhos podem ser lidos e escritos
+│   ├── paths.ts                  # okPath() e okReadPath(): quais caminhos podem ser lidos e escritos
 │   └── recent-changes.ts         # recent_changes: resumo dos commits, sem rede
 ├── indexer/
 │   ├── index.mjs                 # Lista IDs, gera embeddings do que é novo, grava e limpa o índice
@@ -86,12 +86,18 @@ O repositório foi feito para um único vault pessoal e aceita algumas limitaç�
 - O índice de busca tem consistência eventual. Notas criadas ou editadas aparecem na hora em `get_note` e `list_notes`, mas só entram em `search_notes` na próxima execução da Action (a cada duas horas) ou em um disparo manual.
 - O parser de frontmatter (`indexer/frontmatter.mjs`) lê `tags: [a, b]` em uma linha e listas YAML em bloco (`tags:` seguido de `- a`), mas o indexador grava só a primeira tag em `metadata.tag`.
 - Os vetores novos de cada execução vão em um único `vectors.ndjson`. Se houver mais de cerca de 5.000 chunks novos de uma vez, será preciso dividir o envio em vários arquivos.
-- As ferramentas de escrita fazem commit direto na `main`, usando o histórico do Git como registro e reversão. `okPath()` restringe `get_note` e as escritas a notas `.md` fora das pastas de configuração, enquanto `list_notes` não aplica esse filtro e lista todos os `.md` da árvore de `GITHUB_REF`.
+- As ferramentas de escrita fazem commit direto na `main`, usando o histórico do Git como registro e reversão. `okPath()` restringe `get_note`, `get_links` e as escritas a notas `.md` fora das pastas de configuração, e `ALLOWED_READ_FOLDERS` restringe só a leitura de conteúdo. As escritas não usam essa lista, `recent_changes` mostra caminhos fora dela, e `list_notes` não aplica filtro nenhum e lista todos os `.md` da árvore de `GITHUB_REF`.
 - `eval/perguntas.json` tem apenas uma pergunta de exemplo, então o resultado de `npm run eval` ainda não diz nada sobre a qualidade da busca. O script pede 20 trechos ao `search_notes`, o máximo da ferramenta, e conta notas distintas: uma nota esperada que não apareça neles vale zero no MRR.
 
 ## Configuração e comandos
 
 O Worker exige dois secrets (`MCP_TOKEN` e `GH_TOKEN`) e usa três variáveis definidas em `wrangler.jsonc` (`GITHUB_REPO`, `GITHUB_REF`, `GITHUB_API`). A Action do GitHub exige `VAULT_PAT` (leitura no repositório do vault), `CLOUDFLARE_ACCOUNT_ID` e `CLOUDFLARE_API_TOKEN`.
+
+Variáveis opcionais do Worker, também em `wrangler.jsonc`:
+
+| Variável | Valor no repositório | Efeito |
+| :--- | :--- | :--- |
+| `ALLOWED_READ_FOLDERS` | `projetos,estudos,notas` | Pastas de onde `get_note` e `get_links` podem ler conteúdo |
 
 ```bash
 # Validar tipos do Worker

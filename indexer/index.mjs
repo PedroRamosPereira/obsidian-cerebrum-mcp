@@ -1,54 +1,27 @@
 // uso: node indexer/index.mjs <pasta-do-vault>   (Node 20+, sem dependências)
-import { readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
-import { join, relative, sep } from "node:path";
-import { createHash } from "node:crypto";
+import { writeFileSync } from "node:fs";
 import { execFileSync } from "node:child_process";
-import { parse } from "./frontmatter.mjs";
-import { isFullGitHistory, noteUpdatedAt } from "./dates.mjs";
+import { chunkId, embedText, readChunks, toRow } from "./lib.mjs";
 
 const VAULT = process.argv[2];
 const INDEX = "obsidian";
 const MODEL = "@cf/google/embeddinggemma-2";
 const INCLUDE = ["projetos", "estudos", "notas"]; // linkedin/ fica fora até você decidir
-const MAX_TOK = 400, MIN_TOK = 40, BATCH = 16;
+const BATCH = 16;
 const { CLOUDFLARE_ACCOUNT_ID: ACC, CLOUDFLARE_API_TOKEN: TOKEN } = process.env;
-const tok = (s) => Math.max(1, Math.round(s.length / 3.5));
 
-function* walk(dir) {
-  for (const e of readdirSync(dir, { withFileTypes: true })) {
-    const p = join(dir, e.name);
-    if (e.isDirectory()) yield* walk(p);
-    else if (e.name.endsWith(".md")) yield p;
-  }
-}
+const vectorize = (op, args, opts) => execFileSync("npx", ["wrangler", "vectorize", op, INDEX, ...args], opts);
 
-function chunk(body) {
-  const secs = [];
-  let cur = { title: "", lines: [] }, fence = false;
-  for (const line of body.split("\n")) {
-    if (/^```/.test(line)) fence = !fence;
-    const h = !fence && line.match(/^#{1,3} (.+)/);
-    if (h && cur.lines.join("").trim()) { secs.push(cur); cur = { title: "", lines: [] }; }
-    if (h && !cur.title) cur.title = h[1].trim();
-    cur.lines.push(line);
-  }
-  if (cur.lines.join("").trim()) secs.push(cur);
-
-  const out = [];
-  for (const s of secs) {
-    let buf = "";
-    for (const para of s.lines.join("\n").trim().split(/\n\s*\n/)) {
-      if (buf && tok(buf + para) > MAX_TOK) { out.push({ title: s.title, text: buf.trim() }); buf = ""; }
-      buf += para + "\n\n";
-    }
-    if (buf.trim()) out.push({ title: s.title, text: buf.trim() });
-  }
-  return out.reduce((acc, c) => {
-    const prev = acc.at(-1);
-    if (prev && tok(c.text) < MIN_TOK && tok(prev.text + c.text) <= MAX_TOK) prev.text += "\n" + c.text;
-    else acc.push(c);
-    return acc;
-  }, []);
+function listIds() {
+  const ids = [];
+  let cursor;
+  do {
+    const args = ["--count=1000", "--json", ...(cursor ? [`--cursor=${cursor}`] : [])];
+    const page = JSON.parse(vectorize("list-vectors", args, { encoding: "utf8" }));
+    ids.push(...page.vectors.map((v) => v.id));
+    cursor = page.isTruncated ? page.nextCursor : undefined;
+  } while (cursor);
+  return ids;
 }
 
 async function embed(texts) {
@@ -57,70 +30,42 @@ async function embed(texts) {
     headers: { Authorization: `Bearer ${TOKEN}`, "Content-Type": "application/json" },
     body: JSON.stringify({ input: texts }),
   });
+  if (!r.ok) throw new Error(`Workers AI respondeu ${r.status}: ${(await r.text()).slice(0, 300)}`);
   const j = await r.json();
   if (!j.success) throw new Error(JSON.stringify(j.errors));
   // o modelo devolve { data: [{ object, index, embedding: [...] }] }, um item por entrada, na ordem
-  const vecs = j.result.data?.map((d) => d.embedding ?? d);
-  if (vecs?.length !== texts.length || vecs[0]?.length !== 768)
+  const vecs = j.result?.data?.map((d) => d?.embedding ?? d);
+  if (!Array.isArray(vecs) || vecs.length !== texts.length || !vecs.every((v) => Array.isArray(v) && v.length === 768))
     throw new Error("formato de embedding inesperado: " + JSON.stringify(j.result).slice(0, 300));
   return vecs;
 }
 
-const useGitHistory = isFullGitHistory(VAULT);
-const chunks = [];
-for (const top of INCLUDE) {
-  let files = [];
-  try { files = [...walk(join(VAULT, top))]; } catch { continue; } // pasta pode não existir
-  for (const file of files) {
-    const path = relative(VAULT, file).split(sep).join("/");
-    const rawText = readFileSync(file, "utf8").replace(/\r\n/g, "\n");
-    const updatedAt = noteUpdatedAt(VAULT, path, rawText, statSync(file).mtimeMs, useGitHistory);
-    const { body, tags } = parse(rawText);
-    chunk(body).forEach((c, i) => chunks.push({ path, i, tags, updatedAt, ...c }));
-  }
-}
-
-const rows = [];
-for (let i = 0; i < chunks.length; i += BATCH) {
-  const batch = chunks.slice(i, i + BATCH);
-  const vecs = await embed(batch.map((c) => `title: ${c.path} > ${c.title || 'none'} | text: ${c.text}`));
-  batch.forEach((c, k) => {
-    const parts = c.path.split("/");
-    rows.push({
-      id: createHash("sha1").update(`${c.path}#${c.i}`).digest("hex").slice(0, 32),
-      values: vecs[k],
-      metadata: {
-        path: c.path,
-        title: c.title,
-        folder: parts[0],
-        project: parts[0] === "projetos" && parts.length > 2 ? parts[1] : "-",
-        tag: c.tags[0] ?? "-",
-        updated_at: c.updatedAt,
-        text: c.text.slice(0, 6000),
-      },
-    });
-  });
-}
+if (!VAULT) throw new Error("uso: node indexer/index.mjs <pasta-do-vault>");
+// por ID: trechos idênticos na mesma nota viram um vetor só
+const chunks = new Map(readChunks(VAULT, INCLUDE).map((c) => [chunkId(MODEL, c), c]));
 
 // trava contra clone vazio: sem isso a limpeza abaixo apagaria o índice inteiro
-if (!rows.length) throw new Error("nenhum chunk gerado, abortando");
+if (!chunks.size) throw new Error("nenhum chunk gerado, abortando");
 
-// ponytail: um arquivo só; divida em lotes de 5.000 se o vault passar disso
-writeFileSync("vectors.ndjson", rows.map((r) => JSON.stringify(r)).join("\n"));
-execFileSync("npx", ["wrangler", "vectorize", "upsert", INDEX, "--file=vectors.ndjson"], { stdio: "inherit" });
+const existing = new Set(listIds());
+const fresh = [...chunks].filter(([id]) => !existing.has(id));
+const stale = [...existing].filter((id) => !chunks.has(id));
 
-// remove vetores de notas apagadas ou de chunks que deixaram de existir
-const keep = new Set(rows.map((r) => r.id));
-const stale = [];
-let cursor;
-do {
-  const args = ["wrangler", "vectorize", "list-vectors", INDEX, "--count=1000", "--json"];
-  if (cursor) args.push(`--cursor=${cursor}`);
-  const out = JSON.parse(execFileSync("npx", args, { encoding: "utf8" })); // confira esse formato na 1ª execução
-  for (const v of out.vectors ?? []) if (!keep.has(v.id ?? v)) stale.push(v.id ?? v);
-  cursor = out.isTruncated ? out.nextCursor : undefined;
-} while (cursor);
+const rows = [];
+for (let i = 0; i < fresh.length; i += BATCH) {
+  const batch = fresh.slice(i, i + BATCH);
+  const vecs = await embed(batch.map(([, c]) => embedText(c)));
+  batch.forEach(([id, c], k) => rows.push(toRow(id, c, vecs[k])));
+}
+
+if (rows.length) {
+  // ponytail: um arquivo só; divida em lotes de 5.000 se houver mais chunks novos que isso de uma vez
+  writeFileSync("vectors.ndjson", rows.map((r) => JSON.stringify(r)).join("\n"));
+  vectorize("upsert", ["--file=vectors.ndjson"], { stdio: "inherit" });
+}
+
+// só depois de gravar: se algo acima falhar, os vetores antigos continuam respondendo à busca
 for (let i = 0; i < stale.length; i += 100)
-  execFileSync("npx", ["wrangler", "vectorize", "delete-vectors", INDEX, "--ids", ...stale.slice(i, i + 100)], { stdio: "inherit" });
+  vectorize("delete-vectors", ["--ids", ...stale.slice(i, i + 100)], { stdio: "inherit" });
 
-console.log(`${rows.length} chunks gravados, ${stale.length} removidos`);
+console.log(`${rows.length} chunks novos gravados, ${chunks.size - rows.length} sem mudança, ${stale.length} removidos`);

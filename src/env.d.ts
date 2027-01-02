@@ -1,13 +1,15 @@
 declare namespace Cloudflare {
   interface Env {
-    ENABLE_BOOST?: string;
-    BOOST_FOLDER_WEIGHTS?: string;
-    BOOST_RECENCY_WEIGHT?: string;
+    MCP_CACHE_TTL_MS?: string;
+    MCP_READ_TTL_MS?: string;
+    ALLOWED_READ_FOLDERS?: string;
+    ENABLE_RERANK?: string;
   }
 }
 
 interface Env {
-  ENABLE_BOOST?: string;
-  BOOST_FOLDER_WEIGHTS?: string;
-  BOOST_RECENCY_WEIGHT?: string;
+  MCP_CACHE_TTL_MS?: string;
+  MCP_READ_TTL_MS?: string;
+  ALLOWED_READ_FOLDERS?: string;
+  ENABLE_RERANK?: string;
 }

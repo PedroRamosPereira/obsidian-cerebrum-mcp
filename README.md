@@ -6,7 +6,7 @@ Servidor [Model Context Protocol (MCP)](https://modelcontextprotocol.io/) remoto
 
 ![Arquitetura do obsidian-cerebrum-mcp](./docs/assets/hero.svg)
 
-Construí este projeto para o meu vault pessoal do Obsidian (`obsidian-cerebrum`), para que clientes em nuvem e agentes remotos consigam ler, buscar e editar notas sem depender de um plugin local aberto nem de uma VPS ligada o tempo todo. O código principal tem cerca de 1.350 linhas no total, sem contar testes e avaliação: 940 no Worker (`src/`) e 392 no indexador em Node.js (`indexer/`).
+Construí este projeto para o meu vault pessoal do Obsidian (`obsidian-cerebrum`), para que clientes em nuvem e agentes remotos consigam ler, buscar e editar notas sem depender de um plugin local aberto nem de uma VPS ligada o tempo todo. O código principal tem cerca de 1.350 linhas no total, sem contar testes e avaliação: 975 no Worker (`src/`) e 392 no indexador em Node.js (`indexer/`).
 
 ## Como funciona
 
@@ -39,7 +39,7 @@ Além das ferramentas, o servidor publica recursos e prompts para os clientes MC
 
 ## Detalhes técnicos
 
-A autenticação em `/mcp` valida `Authorization: Bearer <MCP_TOKEN>` usando `crypto.subtle.timingSafeEqual` sobre bytes UTF-8. Se `MCP_TOKEN` não estiver definido, o Worker responde `401 Unauthorized` para qualquer requisição, para impedir que uma variável ausente deixe passar `Bearer undefined`.
+A autenticação em `/mcp` valida `Authorization: Bearer <MCP_TOKEN>` usando `crypto.subtle.timingSafeEqual` sobre bytes UTF-8. Um segundo token, `MCP_TOKEN_RO`, é opcional e dá acesso só de leitura: com ele, `create_note`, `edit_note` e `append_note` respondem com erro. Um token que não estiver definido nunca vale, para impedir que uma variável ausente deixe passar `Bearer undefined`; sem nenhum dos dois, o Worker responde `401 Unauthorized` para qualquer requisição.
 
 As ferramentas de escrita evitam reescrever arquivos inteiros e previnem sobrescrita silenciosa. A função `okPath()` bloqueia caminhos que não terminam em `.md`, começam com `/`, contêm `\`, têm segmentos vazios ou `..`, ou passam, em qualquer nível, por pastas de configuração (`.obsidian`, `.claude`, `.claudian`, `.agents`, `.git`, `.github`). Cada segmento do caminho passa por `encodeURIComponent`, e o conteúdo usa conversão base64 compatível com UTF-8 para lidar com espaços e acentos em português. A variável opcional `ALLOWED_READ_FOLDERS` limita ainda de quais pastas `get_note` e `get_links` podem ler o conteúdo; sem ela, ou com `*`, vale só `okPath()`. Em atualizações, `edit_note` aborta se `old_text` não aparecer exatamente uma vez no arquivo, e tanto `edit_note` quanto `append_note` enviam o `sha` atual do blob no `PUT /contents` para que o GitHub recuse edições concorrentes com `409` ou `422`.
 
@@ -62,6 +62,7 @@ obsidian-cerebrum-mcp/
 ├── src/
 │   ├── index.ts                  # Cloudflare Worker: auth Bearer, 8 ferramentas MCP, recursos, prompts, GitHub + Vectorize
 │   ├── annotations.ts            # Dicas de cada ferramenta (somente leitura, destrutiva)
+│   ├── auth.ts                   # Quem pode entrar: token completo ou só de leitura
 │   ├── boost.ts                  # search_notes: bônus opcional por pasta e data, sem rede
 │   ├── env.d.ts                  # Tipos das variáveis opcionais
 │   ├── links.ts                  # get_links: wikilinks e backlinks, sem rede
@@ -107,7 +108,7 @@ O repositório foi feito para um único vault pessoal e aceita algumas limitaç�
 
 ## Configuração e comandos
 
-O Worker exige dois secrets (`MCP_TOKEN` e `GH_TOKEN`) e usa três variáveis definidas em `wrangler.jsonc` (`GITHUB_REPO`, `GITHUB_REF`, `GITHUB_API`). A Action do GitHub exige `VAULT_PAT` (leitura no repositório do vault), `CLOUDFLARE_ACCOUNT_ID` e `CLOUDFLARE_API_TOKEN`.
+O Worker exige dois secrets (`MCP_TOKEN` e `GH_TOKEN`), aceita um terceiro opcional (`MCP_TOKEN_RO`, só leitura) e usa três variáveis definidas em `wrangler.jsonc` (`GITHUB_REPO`, `GITHUB_REF`, `GITHUB_API`). A Action do GitHub exige `VAULT_PAT` (leitura no repositório do vault), `CLOUDFLARE_ACCOUNT_ID` e `CLOUDFLARE_API_TOKEN`.
 
 Variáveis opcionais do Worker, também em `wrangler.jsonc`:
 
@@ -125,6 +126,9 @@ npm run typecheck
 
 # Rodar os testes (sem rede)
 npm test
+
+# Criar um token só de leitura (opcional; o comando pede o valor e republica o Worker)
+npx wrangler secret put MCP_TOKEN_RO
 
 # Publicar no Cloudflare Workers
 npm run deploy

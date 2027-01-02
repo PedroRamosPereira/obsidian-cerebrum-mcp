@@ -25,6 +25,7 @@ export function authenticate(
   tokens: { MCP_TOKEN?: string; MCP_TOKEN_RO?: string },
 ): AuthRole {
   if (!authHeader) return null;
+  // sem o secret cadastrado, "Bearer undefined" passaria: um token ausente nunca vale
   const isRW = Boolean(tokens.MCP_TOKEN) && constantTimeEqual(authHeader, `Bearer ${tokens.MCP_TOKEN}`);
   const isRO = Boolean(tokens.MCP_TOKEN_RO) && constantTimeEqual(authHeader, `Bearer ${tokens.MCP_TOKEN_RO}`);
   if (isRW) return "rw";

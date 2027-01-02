@@ -57,3 +57,15 @@ export function parseFrontmatter(text) {
     projeto: projetoList.join(", "),
   };
 }
+
+// Preserva a 1ª tag em `tag` (compatível com índice atual), adiciona `tag2`/`tag3` para
+// índices de metadados do Vectorize e guarda todas as tags em `tags`.
+export function tagMetadata(tags) {
+  const uniq = [...new Set(tags)];
+  return {
+    tag: uniq[0] ?? "-",
+    tag2: uniq[1] ?? "-",
+    tag3: uniq[2] ?? "-",
+    tags: uniq.length ? uniq.join(",") : "-",
+  };
+}

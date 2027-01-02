@@ -2,7 +2,7 @@
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join, relative, sep } from "node:path";
 import { createHash } from "node:crypto";
-import { parse, parseFrontmatter } from "./frontmatter.mjs";
+import { parse, parseFrontmatter, tagMetadata } from "./frontmatter.mjs";
 import { assignNoteContexts, formatFrontmatterContext } from "./embed-context.mjs";
 import { isFullGitHistory, noteUpdatedAt } from "./dates.mjs";
 
@@ -97,10 +97,11 @@ export function readChunks(vault, include, { mode = "off", seed } = {}) {
 // c.context (campos do frontmatter) só existe com EMBED_FRONTMATTER_MODE real ou placebo, e não vai para metadata.text.
 export const embedText = (c) => `title: ${c.path} > ${c.title || "none"} | ${c.context ? `${c.context} | ` : ""}text: ${c.text}`;
 
-// O ID muda quando o conteúdo muda. Se embedText ou toRow mudarem de formato, inclua uma versão aqui,
+// O ID muda quando o conteúdo muda. Se embedText ou toRow mudarem de formato, aumente FORMAT,
 // senão os vetores antigos parecem atuais e não são refeitos.
+const FORMAT = 2; // 2: tag2, tag3, tags e updated_at nos metadados
 export const chunkId = (model, c) =>
-  createHash("sha256").update(JSON.stringify([model, c.path, c.title, c.tags, c.text, ...(c.context ? [c.context] : [])])).digest("hex").slice(0, 32);
+  createHash("sha256").update(JSON.stringify([FORMAT, model, c.path, c.title, c.tags, c.text, ...(c.context ? [c.context] : [])])).digest("hex").slice(0, 32);
 
 // Vectorize limita metadados a 10 KiB (10.240 bytes) por vetor; evita corte em UTF-8 e escape JSON.
 function fitText(meta, text, maxBytes = 10240) {
@@ -121,7 +122,7 @@ export function toRow(id, c, values) {
     title: c.title,
     folder: parts[0],
     project: parts[0] === "projetos" && parts.length > 2 ? parts[1] : "-",
-    tag: c.tags[0] ?? "-",
+    ...tagMetadata(c.tags),
     ...(c.updatedAt && { updated_at: c.updatedAt }),
   };
   return { id, values, metadata: { ...meta, text: fitText(meta, c.text) } };

@@ -6,7 +6,7 @@ Remote [Model Context Protocol (MCP)](https://modelcontextprotocol.io/) server t
 
 ![obsidian-cerebrum-mcp architecture](./docs/assets/hero.svg)
 
-I built this for my own Obsidian vault (`obsidian-cerebrum`) so cloud clients and remote agents can read, search, and edit notes without keeping a local desktop plugin or VPS running. The whole implementation sits in about 1,350 lines of code, not counting tests and evaluation: 940 in the Cloudflare Worker (`src/`) and 392 in the Node.js indexer (`indexer/`).
+I built this for my own Obsidian vault (`obsidian-cerebrum`) so cloud clients and remote agents can read, search, and edit notes without keeping a local desktop plugin or VPS running. The whole implementation sits in about 1,350 lines of code, not counting tests and evaluation: 975 in the Cloudflare Worker (`src/`) and 392 in the Node.js indexer (`indexer/`).
 
 ## How it works
 
@@ -39,7 +39,7 @@ Besides the tools, the server publishes resources and prompts for the MCP client
 
 ## Technical details
 
-Authentication on `/mcp` checks `Authorization: Bearer <MCP_TOKEN>` with `crypto.subtle.timingSafeEqual` over UTF-8 byte arrays. If `MCP_TOKEN` is missing or empty, the Worker returns `401 Unauthorized` to every request so a misconfigured deployment cannot accept `Bearer undefined`.
+Authentication on `/mcp` checks `Authorization: Bearer <MCP_TOKEN>` with `crypto.subtle.timingSafeEqual` over UTF-8 byte arrays. A second token, `MCP_TOKEN_RO`, is optional and gives read-only access: with it, `create_note`, `edit_note`, and `append_note` return an error. A token that is missing or empty never matches, so a misconfigured deployment cannot accept `Bearer undefined`; with neither set, the Worker returns `401 Unauthorized` to every request.
 
 Write tools avoid full-file rewrites and silent overwrites. `okPath()` rejects anything that does not end in `.md`, starts with `/`, contains `\`, contains empty segments or `..`, or goes through config directories at any level (`.obsidian`, `.claude`, `.claudian`, `.agents`, `.git`, `.github`). Every path segment is encoded with `encodeURIComponent`, and file contents use UTF-8 safe base64 encoding so Portuguese accents and spaces round-trip properly. The optional `ALLOWED_READ_FOLDERS` variable further limits which folders `get_note` and `get_links` can read content from; without it, or with `*`, only `okPath()` applies. For updates, `edit_note` aborts unless `old_text` appears once in the note, and both `edit_note` and `append_note` send the current blob `sha` to `PUT /contents` so GitHub rejects concurrent edits with `409` or `422`.
 
@@ -62,6 +62,7 @@ obsidian-cerebrum-mcp/
 ├── src/
 │   ├── index.ts                  # Cloudflare Worker: Bearer auth, 8 MCP tools, resources, prompts, GitHub + Vectorize calls
 │   ├── annotations.ts            # Hints for each tool (read-only, destructive)
+│   ├── auth.ts                   # Who gets in: full or read-only token
 │   ├── boost.ts                  # search_notes: optional folder and date bonus, no network
 │   ├── env.d.ts                  # Types for the optional variables
 │   ├── links.ts                  # get_links: wikilinks and backlinks, network-free
@@ -107,7 +108,7 @@ This repository is tuned for a single personal vault and accepts a few trade-off
 
 ## Setup and commands
 
-The Worker expects two secrets (`MCP_TOKEN` and `GH_TOKEN`) and three public vars defined in `wrangler.jsonc` (`GITHUB_REPO`, `GITHUB_REF`, `GITHUB_API`). The GitHub Actions workflow expects `VAULT_PAT` (read access to the vault repo), `CLOUDFLARE_ACCOUNT_ID`, and `CLOUDFLARE_API_TOKEN`.
+The Worker expects two secrets (`MCP_TOKEN` and `GH_TOKEN`), accepts an optional third (`MCP_TOKEN_RO`, read-only), and uses three public vars defined in `wrangler.jsonc` (`GITHUB_REPO`, `GITHUB_REF`, `GITHUB_API`). The GitHub Actions workflow expects `VAULT_PAT` (read access to the vault repo), `CLOUDFLARE_ACCOUNT_ID`, and `CLOUDFLARE_API_TOKEN`.
 
 Optional Worker variables, also in `wrangler.jsonc`:
 
@@ -125,6 +126,9 @@ npm run typecheck
 
 # Run the tests (no network)
 npm test
+
+# Create a read-only token (optional; the command asks for the value and redeploys the Worker)
+npx wrangler secret put MCP_TOKEN_RO
 
 # Deploy to Cloudflare Workers
 npm run deploy

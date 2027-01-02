@@ -4,6 +4,7 @@ import { env } from "cloudflare:workers";
 import { z } from "zod";
 import { formatRecentChanges, normalizeSince, summarizeChanges, type CommitDetail } from "./recent-changes.js";
 import { okPath, okReadPath, parseAllowedFolders } from "./paths.js";
+import { authenticate, READ_ONLY_ERROR } from "./auth.js";
 import { applyBoost, isBoostEnabled, parseFolderWeights } from "./boost.js";
 import { applyRerank, buildRerankContexts, isRerankEnabled, RERANK_MODEL, type RerankResponse } from "./rerank.js";
 import { registerVaultPrompts, registerVaultResources } from "./resources-prompts.js";
@@ -52,7 +53,7 @@ async function commit(path: string, content: string, sha: string | undefined, ms
   return text(`Commit feito: ${j.commit.html_url}\nO índice de busca atualiza na próxima execução da Action.`);
 }
 
-function createServer() {
+function createServer(readOnly = false) {
   const server = new McpServer(
     { name: "cerebrum", version: "1.0.0" },
     { cacheHints: buildCacheHints(env) },
@@ -270,6 +271,7 @@ function createServer() {
       inputSchema: { path: z.string(), content: z.string(), message: msg },
     },
     async ({ path, content, message }) => {
+      if (readOnly) return fail(READ_ONLY_ERROR);
       if (!okPath(path)) return fail(`Caminho não permitido: ${path}`);
       if (await current(path)) return fail(`${path} já existe. Use edit_note ou append_note.`);
       return commit(path, content, undefined, message ?? `cria ${path}`);
@@ -285,6 +287,7 @@ function createServer() {
       inputSchema: { path: z.string(), old_text: z.string().min(1), new_text: z.string(), message: msg },
     },
     async ({ path, old_text, new_text, message }) => {
+      if (readOnly) return fail(READ_ONLY_ERROR);
       if (!okPath(path)) return fail(`Caminho não permitido: ${path}`);
       const cur = await current(path);
       if (!cur) return fail(`${path} não existe.`);
@@ -303,6 +306,7 @@ function createServer() {
       inputSchema: { path: z.string(), text: z.string().min(1), message: msg },
     },
     async ({ path, text: add, message }) => {
+      if (readOnly) return fail(READ_ONLY_ERROR);
       if (!okPath(path)) return fail(`Caminho não permitido: ${path}`);
       const cur = await current(path);
       if (!cur) return fail(`${path} não existe.`);
@@ -331,18 +335,13 @@ function createServer() {
   return server;
 }
 
-const mcp = createMcpHandler(createServer, { route: "/mcp" });
-
-const same = (a: string, b: string) => {
-  const x = new TextEncoder().encode(a), y = new TextEncoder().encode(b);
-  return x.byteLength === y.byteLength && crypto.subtle.timingSafeEqual(x, y);
-};
+const mcpRW = createMcpHandler(() => createServer(), { route: "/mcp" });
+const mcpRO = createMcpHandler(() => createServer(true), { route: "/mcp" });
 
 export default {
   fetch(request, e, ctx) {
-    // sem MCP_TOKEN cadastrado, "Bearer undefined" passaria: recusa tudo
-    if (!e.MCP_TOKEN || !same(request.headers.get("Authorization") ?? "", `Bearer ${e.MCP_TOKEN}`))
-      return new Response("Unauthorized", { status: 401 });
-    return mcp(request, e, ctx);
+    const role = authenticate(request.headers.get("Authorization"), e);
+    if (!role) return new Response("Unauthorized", { status: 401 });
+    return (role === "ro" ? mcpRO : mcpRW)(request, e, ctx);
   },
 } satisfies ExportedHandler<Env>;

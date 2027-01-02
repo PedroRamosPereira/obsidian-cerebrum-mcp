@@ -18,6 +18,7 @@ jobs:
           repository: PedroRamosPereira/obsidian-cerebrum
           token: ${{ secrets.VAULT_PAT }}
           path: vault
+          fetch-depth: 0 # histórico inteiro: a data de cada nota vem do último commit
       - uses: actions/setup-node@v4
         with:
           node-version: 22

@@ -1,9 +1,13 @@
 declare namespace Cloudflare {
   interface Env {
-    ENABLE_RERANK?: string;
+    MCP_CACHE_TTL_MS?: string;
+    MCP_READ_TTL_MS?: string;
+    ALLOWED_READ_FOLDERS?: string;
   }
 }
 
 interface Env {
-  ENABLE_RERANK?: string;
+  MCP_CACHE_TTL_MS?: string;
+  MCP_READ_TTL_MS?: string;
+  ALLOWED_READ_FOLDERS?: string;
 }
